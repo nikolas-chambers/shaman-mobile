@@ -38,3 +38,4 @@ add_library(shaman_jni SHARED
 target_include_directories(shaman_jni PRIVATE ${SRC} ${SHAMAN_DEPS_INCLUDE})
 target_compile_options(shaman_jni PRIVATE -ffunction-sections -fdata-sections -Wall -Wextra)
 target_link_options(shaman_jni PRIVATE -Wl,--gc-sections)
+target_link_libraries(shaman_jni PRIVATE m dl log)

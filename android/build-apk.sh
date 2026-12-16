@@ -40,6 +40,10 @@ run_x86() {
   fi
 }
 
+# Stable signing key outside the build dir, so updates install over the old app.
+KEYSTORE="${SHAMAN_DEBUG_KEYSTORE:-$HOME/.android/shaman-debug.keystore}"
+mkdir -p "$(dirname "$KEYSTORE")"
+
 OUT=build-apk
 rm -rf "$OUT"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/lib/arm64-v8a"
@@ -51,6 +55,8 @@ SHAMAN_NDK="$NDK" cmake -S ../native/android -B "$OUT/native" -G Ninja \
   -DSHAMAN_CLI_DIR="$SHAMAN_CLI_DIR" -DSHAMAN_DEPS_INCLUDE="$SHAMAN_DEPS_INCLUDE" >/dev/null
 cmake --build "$OUT/native"
 cp "$OUT/native/libshaman_jni.so" "$OUT/lib/arm64-v8a/"
+# libc++ is shared (the NDK standard): package it next to our library.
+cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/lib/arm64-v8a/"
 
 echo "== java =="
 find app/src/main/java -name '*.java' > "$OUT/sources.txt"
@@ -68,13 +74,13 @@ cd "$OUT"
 cp base.apk unsigned.apk
 zip -q -j unsigned.apk dex/classes.dex
 zip -q -r unsigned.apk lib/
-run_x86 "$BT/zipalign" -f 4 unsigned.apk aligned.apk
+run_x86 "$BT/zipalign" -P 16 -f 4 unsigned.apk aligned.apk  # 16 KB page alignment for Android 15+
 
-if [ ! -f debug.keystore ]; then
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore debug.keystore -storepass android -keypass android \
+if [ ! -f "$KEYSTORE" ]; then
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=shaman-mobile" >/dev/null 2>&1
 fi
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --out shaman-mobile-debug.apk aligned.apk
 "$BT/apksigner" verify --print-certs shaman-mobile-debug.apk | head -2
 cd - >/dev/null

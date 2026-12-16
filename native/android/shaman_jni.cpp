@@ -14,3 +14,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_shaman_mobile_NativeCore_builtinProvi
 extern "C" JNIEXPORT jint JNICALL Java_dev_shaman_mobile_NativeCore_builtinModels(JNIEnv*, jclass) {
   return jint(shaman_probe_models());
 }
+
+extern "C" JNIEXPORT jstring JNICALL Java_dev_shaman_mobile_NativeCore_catalog(JNIEnv* env, jclass) {
+  return env->NewStringUTF(shaman_probe_catalog());
+}

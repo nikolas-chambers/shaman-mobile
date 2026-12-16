@@ -12,5 +12,8 @@ public final class NativeCore {
 
   public static native int builtinModels();
 
+  /** JSON array of builtin providers and their models. */
+  public static native String catalog();
+
   private NativeCore() {}
 }

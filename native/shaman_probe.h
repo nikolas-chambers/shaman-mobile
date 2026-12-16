@@ -9,6 +9,8 @@ extern "C" {
 const char* shaman_probe_version(void);
 int shaman_probe_providers(void);
 int shaman_probe_models(void);
+// JSON array of builtin providers with their models (id, name, context, output, free, cost).
+const char* shaman_probe_catalog(void);
 
 #ifdef __cplusplus
 }
