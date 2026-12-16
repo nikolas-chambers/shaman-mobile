@@ -244,12 +244,14 @@ public class MainActivity extends Activity {
     listButton.setOnClickListener(v -> {
       capture();
       busy(listButton, true);
+      status("listing sessions on " + reqUrl + "…");
       io.execute(this::listSessions);
     });
     newButton = button("New session", true);
     newButton.setOnClickListener(v -> {
       capture();
       busy(newButton, true);
+      status("creating a session on " + reqUrl + "…");
       io.execute(this::newSession);
     });
     row.addView(listButton, weight(dp(4)));
@@ -1142,11 +1144,19 @@ public class MainActivity extends Activity {
     reqToken = tokenField.getText().toString().trim();
   }
 
+  private long requestSeq;
+
   private void busy(Button b, boolean working) {
     b.setEnabled(!working);
     if (!working) return;
     String host = reqUrl.isEmpty() ? base() : reqUrl;
     status("connecting to " + host + "…");
+    long seq = ++requestSeq;
+    anim.postDelayed(() -> {
+      if (seq != requestSeq || b.isEnabled()) return;  // finished meanwhile
+      append("\n[still waiting on " + host + " · unreachable host, or the server is waiting "
+          + "for a permission answer]\n", AMBER);
+    }, 15000);
   }
 
   private void status(String text) {
