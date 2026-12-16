@@ -54,7 +54,8 @@ public class MainActivity extends Activity {
   private String personalityName = "Default", personalityPrompt = "";
   private double personaPitch = 1.0, personaRate = 1.0;
   private TextView personalityView;
-  private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView, bubbleToggleView;
+  private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView, bubbleToggleView, reconnectToggleView;
+  private boolean autoReconnect = true;
   private boolean pendingBubble;
   private String customWake = "";
   private boolean wakeMode;
@@ -218,6 +219,7 @@ public class MainActivity extends Activity {
     android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
     assistantName = prefs.getString("assistant_name", assistantName);
     wakeMode = prefs.getBoolean("wake_word", false);
+    autoReconnect = prefs.getBoolean("auto_reconnect", true);
     customWake = prefs.getString("wake_phrase", "");
     personalityName = prefs.getString("personality", personalityName);
     personalityPrompt = prefs.getString("personality_prompt", personalityPrompt);
@@ -397,7 +399,17 @@ public class MainActivity extends Activity {
     personalityView.setOnClickListener(v -> personalityDialog());
     settingsPanel.addView(personalityView, matchWrap(dp(4)));
     settingsPanel.addView(label("CONNECTION"), matchWrap(dp(6)));
-    settingsPanel.addView(label("The server URL and token are remembered between launches."), matchWrap(0));
+    reconnectToggleView = new TextView(this);
+    reconnectToggleView.setTextColor(CYAN);
+    reconnectToggleView.setTextSize(15);
+    reconnectToggleView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    reconnectToggleView.setOnClickListener(v -> {
+      autoReconnect = !autoReconnect;
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().putBoolean("auto_reconnect", autoReconnect).apply();
+      updateReconnectToggle();
+    });
+    settingsPanel.addView(reconnectToggleView, matchWrap(dp(4)));
+    settingsPanel.addView(label("The server URL, token and last session are remembered between launches."), matchWrap(0));
 
     panels = new LinearLayout[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel};
     for (LinearLayout panel : panels)
@@ -466,9 +478,10 @@ public class MainActivity extends Activity {
     selectTab(0);
     updateWakeToggle();
     updateBubbleToggle();
+    updateReconnectToggle();
     handleWakeIntent(getIntent());
     updatePersonalityView();
-    if (!sessionId.isEmpty()) io.execute(this::loadHistory);
+    if (!sessionId.isEmpty() && autoReconnect) io.execute(this::loadHistory);
     tts = new TextToSpeech(this, status -> {
       if (status != TextToSpeech.SUCCESS) log("tts init failed: " + status);
     });
@@ -776,6 +789,24 @@ public class MainActivity extends Activity {
     if (wakeToggleView == null) return;
     wakeToggleView.setText(wakeMode ? "\u25C9  Wake word · on" : "\u25CB  Wake word · off");
     wakePhraseView.setText("\"" + wakePhrase() + "\"  ·  tap to change");
+  }
+
+  private void updateReconnectToggle() {
+    if (reconnectToggleView == null) return;
+    reconnectToggleView.setText(autoReconnect
+        ? "\u25C9  Auto-reconnect last session · on" : "\u25CB  Auto-reconnect last session · off");
+  }
+
+  private void alert(String title, String message) {
+    runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+        .setTitle(title)
+        .setMessage(message)
+        .setPositiveButton("retry", (d, w) -> {
+          capture();
+          io.execute(this::loadHistory);
+        })
+        .setNegativeButton("dismiss", null)
+        .show());
   }
 
   private void updateBubbleToggle() {
@@ -1388,6 +1419,33 @@ public class MainActivity extends Activity {
     });
   }
 
+  private void askPermission(String id, String title) {
+    runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+        .setTitle("Permission")
+        .setMessage(title)
+        .setPositiveButton("Allow once", (d, w) -> answerPermission(id, "once"))
+        .setNeutralButton("Always", (d, w) -> answerPermission(id, "always"))
+        .setNegativeButton("Deny", (d, w) -> answerPermission(id, "reject"))
+        .setCancelable(false)
+        .show());
+  }
+
+  private void answerPermission(String id, String reply) {
+    io.execute(() -> {
+      try {
+        HttpURLConnection c = open("/permission/" + id, "POST");
+        try (OutputStream out = c.getOutputStream()) {
+          out.write(new JSONObject().put("reply", reply).toString().getBytes());
+        }
+        int code = c.getResponseCode();
+        if (code >= 400) status("permission HTTP " + code);
+        else append("[permission] " + reply + "\n", MUTED);
+      } catch (Exception e) {
+        status("permission error: " + e.getMessage());
+      }
+    });
+  }
+
   private void loadHistory() {
     if (sessionId.isEmpty()) return;
     try {
@@ -1419,6 +1477,8 @@ public class MainActivity extends Activity {
     } catch (Exception e) {
       log("history: " + e);
       status("history error: " + e.getMessage());
+      alert("Could not reconnect", "Session " + sessionId + "\n" + e.getMessage()
+          + "\n\nCheck the server URL and token on the Connect tab.");
     }
   }
 
@@ -1488,7 +1548,10 @@ public class MainActivity extends Activity {
             liveEcho(assistantEcho, tail, FG);
           }
           else if ("tool_start".equals(event)) append("\n» " + d.optString("name") + " " + d.optString("input") + "\n", MUTED);
-          else if ("permission".equals(event)) append("\n[permission] " + d.optString("title") + "\n", AMBER);
+          else if ("permission".equals(event)) {
+            append("\n[permission] " + d.optString("title") + "\n", AMBER);
+            askPermission(d.optString("id"), d.optString("title"));
+          }
           else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
           else if ("done".equals(event)) {
             append("\n[done · " + money(d.optDouble("cost", 0)) + " · "

@@ -27,7 +27,9 @@ set(_ndk_flags "-stdlib=libc++ -fno-emulated-tls -ftls-model=global-dynamic -nos
 set(CMAKE_C_FLAGS_INIT "${_ndk_flags}")
 set(CMAKE_CXX_FLAGS_INIT "${_ndk_flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-L${NDK_SYSROOT}/usr/lib/aarch64-linux-android -lunwind")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "-L${NDK_SYSROOT}/usr/lib/aarch64-linux-android -lunwind")
+# Per-API lib dir first: it holds the libc.so/libm.so/libdl.so stubs. Without it,
+# the linker finds libc.a and statically links bionic (scudo/gwp_asan/TLS mess).
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-L${NDK_SYSROOT}/usr/lib/aarch64-linux-android/24 -L${NDK_SYSROOT}/usr/lib/aarch64-linux-android -lunwind")
 
 set(CMAKE_FIND_ROOT_PATH "${CMAKE_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
