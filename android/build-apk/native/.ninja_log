@@ -1,0 +1,16 @@
+# ninja log v6
+17	554	1797409690467129852	CMakeFiles/shaman_jni.dir/shaman_jni.cpp.o	3ccc6e86e186144f
+22	4813	1797409690475129852	CMakeFiles/shaman_jni.dir/shaman_http_stub.cpp.o	4dd424c20398b961
+43	11243	1797409690495129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/provider/factory.cpp.o	e6bad9fcaa70b134
+14	13032	1797409690467129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-mobile/native/shaman_probe.cpp.o	c38218f1185c60f
+566	13247	1797409691019129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/http/sse.cpp.o	40a0bd9038a61e0a
+11244	18483	1797409701699129848	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/core/paths.cpp.o	3704491fee359283
+4816	23899	1797409695267129850	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/llm/message.cpp.o	86ed83e308d74b81
+68	24751	1797409690519129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/provider/openai_responses.cpp.o	ec57e89f9cc5e182
+62	26439	1797409690515129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/provider/openai_chat.cpp.o	84d581aad456c3a5
+51	26442	1797409690503129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/provider/anthropic.cpp.o	4c7e9ffa5ad47340
+18484	28371	1797409708939129845	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/core/id.cpp.o	ebd1e9e5a5084d44
+13247	29183	1797409703699129847	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/core/strings.cpp.o	d2eb25acb8b6b54d
+33	29462	1797409690487129852	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/provider/catalog.cpp.o	9896fe9bd1a5d697
+13033	30002	1797409703483129847	CMakeFiles/shaman_jni.dir/home/user/nikc/repos/shaman-cli/src/shaman/core/log.cpp.o	2ca7aa8a7be0b686
+30003	30458	1797409720455129840	libshaman_jni.so	fc2894c8bdd95c6d

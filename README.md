@@ -57,9 +57,13 @@ pair-links with documented notification/review gaps. Shaman's opening:
 
 ## Architecture
 
-- One cross-platform codebase (React Native / Expo planned) for phone + tablet
-  on Android and iOS; the responsive web UI served by `shaman serve` remains
-  the universal fallback.
+- One cross-platform client codebase for phone + tablet on Android and iOS,
+  built as a **client to the CLI**: `shaman serve` (on a PC, Mac, Linux box, or
+  Termux on the phone itself) is the backend; the client speaks its HTTP + SSE
+  API. The same client is intended to run on desktop (PC/Mac/Linux) as a UI
+  shell later, alongside the existing `shaman web` and `shaman-desktop` WebView
+  front ends. The responsive web UI served by `shaman serve` remains the
+  universal fallback.
 - Credentials (pairing token, API keys) only in iOS Keychain / Android Keystore
   via SecureStore, biometric-gated, excluded from backups.
 - Pairing: `shaman://connect?url=&token=&name=` QR from `shaman --pair=app` is a
