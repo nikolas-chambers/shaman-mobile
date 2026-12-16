@@ -74,7 +74,8 @@ echo "== dex =="
 echo "== package =="
 run_tool "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
 run_tool "$BT/aapt2" link -o "$OUT/base.apk" --manifest app/src/main/AndroidManifest.xml \
-  -I "$PLATFORM/android.jar" -A app/src/main/assets --min-sdk-version 24 --target-sdk-version 35 -R "$OUT/res.zip" --auto-add-overlay
+  -I "$PLATFORM/android.jar" -A app/src/main/assets --min-sdk-version 24 --target-sdk-version 35 -R "$OUT/res.zip" --auto-add-overlay \
+  --debug-mode  # debuggable: DebugLog writes Download/nikc/shaman-mobile/logs (drop for a release build)
 
 cd "$OUT"
 cp base.apk unsigned.apk
