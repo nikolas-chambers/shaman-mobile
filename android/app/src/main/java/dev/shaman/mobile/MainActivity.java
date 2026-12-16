@@ -108,6 +108,9 @@ public class MainActivity extends Activity {
 
     FrameLayout root = new FrameLayout(this);
     root.setBackgroundColor(BG);
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+      root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+    }
     root.setOnApplyWindowInsetsListener((v, insets) -> {
       int top, bottom;
       if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -1175,8 +1178,8 @@ public class MainActivity extends Activity {
     long seq = ++requestSeq;
     anim.postDelayed(() -> {
       if (seq != requestSeq || b.isEnabled()) return;  // finished meanwhile
-      append("\n[still waiting on " + host + " · unreachable host, or the server is waiting "
-          + "for a permission answer]\n", AMBER);
+      status("still waiting on " + host + " · unreachable host, or the server is waiting for a permission answer");
+      append("\n[still waiting on " + host + "]\n", AMBER);
     }, 15000);
   }
 
@@ -1251,7 +1254,8 @@ public class MainActivity extends Activity {
     } catch (Exception e) {
       log("error: " + e);
       show("error: " + e);
-      status("error: " + e.getMessage() + "  (" + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
+      status(e.getClass().getSimpleName() + ": " + e.getMessage() + "  ("
+          + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
     } finally {
       runOnUiThread(() -> listButton.setEnabled(true));
     }
@@ -1569,7 +1573,8 @@ public class MainActivity extends Activity {
     } catch (Exception e) {
       log("error: " + e);
       show("error: " + e);
-      status("error: " + e.getMessage() + "  (" + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
+      status(e.getClass().getSimpleName() + ": " + e.getMessage() + "  ("
+          + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
     } finally {
       runOnUiThread(() -> newButton.setEnabled(true));
     }
