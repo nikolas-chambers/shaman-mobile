@@ -1,2 +1,0 @@
-app/src/main/java/dev/shaman/mobile/NativeCore.java
-app/src/main/java/dev/shaman/mobile/MainActivity.java

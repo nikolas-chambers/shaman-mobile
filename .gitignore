@@ -12,3 +12,6 @@ dist/
 *.mobileprovision
 *.pem
 google-services.json
+
+# APK build output
+android/build-apk/

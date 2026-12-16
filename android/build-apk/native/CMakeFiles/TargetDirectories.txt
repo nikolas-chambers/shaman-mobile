@@ -1,3 +1,0 @@
-/home/user/nikc/repos/shaman-mobile/android/build-apk/native/CMakeFiles/shaman_jni.dir
-/home/user/nikc/repos/shaman-mobile/android/build-apk/native/CMakeFiles/edit_cache.dir
-/home/user/nikc/repos/shaman-mobile/android/build-apk/native/CMakeFiles/rebuild_cache.dir
