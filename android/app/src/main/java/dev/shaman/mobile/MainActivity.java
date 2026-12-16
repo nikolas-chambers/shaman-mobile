@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
   private boolean wakeMode;
   private int listenMode;  // 0 = command, 1 = wake word
   private boolean pendingWakePermission;
+  private android.media.AudioManager audio;
+  private boolean muted;
   private final StringBuilder assistantEchoText = new StringBuilder();
   private volatile String sessionId = "";
   private View scrimView;
@@ -550,6 +552,7 @@ public class MainActivity extends Activity {
 
   @Override
   protected void onPause() {
+    muteListening(false);
     if (speech != null && listenMode == 1) {
       speech.cancel();
       setVoiceState(0);
@@ -863,6 +866,15 @@ public class MainActivity extends Activity {
         .show();
   }
 
+  private void muteListening(boolean on) {
+    if (audio == null) audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+    if (audio == null || on == muted) return;
+    // the recognizer beeps on every restart; mute media while the wake loop listens
+    audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+        on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+    muted = on;
+  }
+
   private void startWakeLoop() {
     if (!wakeMode || voiceState != 0 || speech == null) return;
     if (panels == null || panels[3].getVisibility() != View.VISIBLE) return;
@@ -874,6 +886,7 @@ public class MainActivity extends Activity {
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
     speech.startListening(intent);
     jarvisStatus.setText("listening for \"" + wakePhrase() + "\"");
+    muteListening(true);
     setVoiceState(4);
   }
 
@@ -957,6 +970,7 @@ public class MainActivity extends Activity {
 
   private void setVoiceState(int state) {
     voiceState = state;
+    if (state != 4) muteListening(false);
     runOnUiThread(() -> {
       switch (state) {
         case 1 -> {

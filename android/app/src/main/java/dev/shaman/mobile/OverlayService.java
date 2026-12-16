@@ -1,6 +1,8 @@
 package dev.shaman.mobile;
 
-import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -30,7 +32,9 @@ public class OverlayService extends Service {
   private WindowManager wm;
   private View bubbleView;
   private SpeechRecognizer speech;
-  private ObjectAnimator pulse;
+  private ValueAnimator pulse;
+  private android.media.AudioManager audio;
+  private boolean muted;
   private String wakePhrase = "hey assistant";
   private boolean active;
 
@@ -54,6 +58,7 @@ public class OverlayService extends Service {
   @Override
   public void onDestroy() {
     active = false;
+    mute(false);
     if (pulse != null) pulse.cancel();
     if (speech != null) {
       speech.cancel();
@@ -101,17 +106,8 @@ public class OverlayService extends Service {
   private void addBubble() {
     wm = (WindowManager) getSystemService(WINDOW_SERVICE);
     FrameLayout container = new FrameLayout(this);
-    TextView circle = new TextView(this);
-    circle.setText("\u25C9");
-    circle.setTextSize(22);
-    circle.setGravity(Gravity.CENTER);
-    circle.setTextColor(0xFF021014);
-    GradientDrawable oval = new GradientDrawable();
-    oval.setShape(GradientDrawable.OVAL);
-    oval.setColor(0xFF22E4F0);
-    oval.setStroke(dp(2), 0xFF05070A);
-    circle.setBackground(oval);
-    container.addView(circle, new FrameLayout.LayoutParams(dp(56), dp(56)));
+    BubbleView circle = new BubbleView(this);
+    container.addView(circle, new FrameLayout.LayoutParams(dp(64), dp(64)));
 
     int type = Build.VERSION.SDK_INT >= 26
         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -154,17 +150,12 @@ public class OverlayService extends Service {
       }
     });
 
-    pulse = ObjectAnimator.ofFloat(circle, "scaleX", 1f, 1.3f);
-    ObjectAnimator pulseY = ObjectAnimator.ofFloat(circle, "scaleY", 1f, 1.3f);
-    pulse.setRepeatCount(ObjectAnimator.INFINITE);
-    pulse.setRepeatMode(ObjectAnimator.REVERSE);
-    pulse.setDuration(450);
-    pulseY.setRepeatCount(ObjectAnimator.INFINITE);
-    pulseY.setRepeatMode(ObjectAnimator.REVERSE);
-    pulseY.setDuration(450);
-    android.animation.AnimatorSet set = new android.animation.AnimatorSet();
-    set.playTogether(pulse, pulseY);
-    set.start();
+    pulse = ValueAnimator.ofFloat(1f, 1.25f);
+    pulse.setRepeatCount(ValueAnimator.INFINITE);
+    pulse.setRepeatMode(ValueAnimator.REVERSE);
+    pulse.setDuration(600);
+    pulse.addUpdateListener(a -> circle.setPulse((float) a.getAnimatedValue()));
+    pulse.start();
 
     wm.addView(container, params);
     bubbleView = container;
@@ -196,7 +187,7 @@ public class OverlayService extends Service {
       @Override public void onError(int error) {
         if (!active) return;
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        h.postDelayed(OverlayService.this::listen, 700);
+        h.postDelayed(OverlayService.this::listen, 1200);
       }
 
       @Override public void onPartialResults(android.os.Bundle partial) {
@@ -207,6 +198,8 @@ public class OverlayService extends Service {
         if (!check(results) && active) listen();
       }
     });
+    audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+    mute(true);
     active = true;
     listen();
   }
@@ -220,10 +213,45 @@ public class OverlayService extends Service {
     if (at < 0) return false;
     String rest = text.substring(at + wakePhrase.length()).trim().replaceAll("^[,.]?\\s*", "");
     speech.cancel();
+    mute(false);
     active = false;
     openApp(rest);
     stopSelf();  // the activity takes over the conversation
     return true;
+  }
+
+  private void mute(boolean on) {
+    if (audio == null || on == muted) return;
+    audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+        on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+    muted = on;
+  }
+
+  static class BubbleView extends android.view.View {
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private float pulse = 1f;
+
+    BubbleView(android.content.Context c) {
+      super(c);
+      fill.setColor(0xFF22E4F0);
+      ring.setStyle(Paint.Style.STROKE);
+      ring.setStrokeWidth(c.getResources().getDisplayMetrics().density * 2f);
+      ring.setColor(0x5522E4F0);
+    }
+
+    void setPulse(float p) {
+      pulse = p;
+      invalidate();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      float cx = getWidth() / 2f, cy = getHeight() / 2f;
+      float r = Math.min(cx, cy) * 0.55f * pulse;
+      canvas.drawCircle(cx, cy, Math.min(cx, cy) * 0.85f, ring);
+      canvas.drawCircle(cx, cy, r, fill);
+    }
   }
 
   private void listen() {
