@@ -45,13 +45,17 @@ public class OverlayService extends Service {
 
   @Override
   public int onStartCommand(Intent intent, int flags, int startId) {
-    if (intent != null && "stop".equals(intent.getAction())) {
+    DebugLog.init(this);
+    String action = intent == null ? null : intent.getAction();
+    DebugLog.i("bubble", "command " + action);
+    if ("stop".equals(action)) {
       stopSelf();
       return START_NOT_STICKY;
     }
     startForeground(7, notification());
     if (bubbleView == null) addBubble();
-    startWake();
+    if ("pause".equals(action)) pauseWake();  // the app is in front and owns the mic
+    else startWake();
     return START_STICKY;
   }
 
@@ -177,7 +181,10 @@ public class OverlayService extends Service {
     wakePhrase = custom.isEmpty() ? "hey " + name.toLowerCase() : custom;
     if (speech == null) speech = SpeechRecognizer.createSpeechRecognizer(this);
     speech.setRecognitionListener(new RecognitionListener() {
-      @Override public void onReadyForSpeech(android.os.Bundle params) {}
+      // The start beep has played: unmute so music and notifications aren't silenced while armed.
+      @Override public void onReadyForSpeech(android.os.Bundle params) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> mute(false), 400);
+      }
       @Override public void onBeginningOfSpeech() {}
       @Override public void onRmsChanged(float rmsdB) {}
       @Override public void onBufferReceived(byte[] buffer) {}
@@ -186,38 +193,42 @@ public class OverlayService extends Service {
 
       @Override public void onError(int error) {
         if (!active) return;
+        // NO_MATCH / SPEECH_TIMEOUT are the normal "heard nothing" cycle; log the rest.
+        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+          DebugLog.i("bubble", "recognizer error " + error);
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         h.postDelayed(OverlayService.this::listen, 2000);
       }
 
-      @Override public void onPartialResults(android.os.Bundle partial) {
-        check(partial);
-      }
+      // Partial results end at the wake word, before the command is spoken: wait for the final one.
+      @Override public void onPartialResults(android.os.Bundle partial) {}
 
       @Override public void onResults(android.os.Bundle results) {
         if (!check(results) && active) listen();
       }
     });
     audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-    mute(true);
     active = true;
     listen();
   }
 
   private boolean check(android.os.Bundle bundle) {
+    if (!active || speech == null) return false;  // a late callback after pause/destroy
     java.util.ArrayList<String> heard =
         bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
     if (heard == null || heard.isEmpty()) return false;
-    String text = heard.get(0);
-    int at = text.toLowerCase().indexOf(wakePhrase);
-    if (at < 0) return false;
-    String rest = text.substring(at + wakePhrase.length()).trim().replaceAll("^[,.]?\\s*", "");
-    speech.cancel();
-    mute(false);
-    active = false;
-    openApp(rest);
-    stopSelf();  // the activity takes over the conversation
+    String rest = Wake.after(heard, wakePhrase);
+    if (rest == null) return false;
+    DebugLog.i("bubble", "wake: \"" + heard.get(0) + "\" -> command \"" + rest + "\"");
+    pauseWake();
+    openApp(rest);  // the app takes over; it resumes us when it goes to the background
     return true;
+  }
+
+  private void pauseWake() {
+    active = false;
+    if (speech != null) speech.cancel();
+    mute(false);
   }
 
   private static final int[] BEEP_STREAMS = {
@@ -266,10 +277,10 @@ public class OverlayService extends Service {
   }
 
   private void listen() {
-    if (!active) return;
+    if (!active || speech == null) return;
     Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+    mute(true);  // only for the start beep; onReadyForSpeech unmutes
     speech.startListening(intent);
   }
 }

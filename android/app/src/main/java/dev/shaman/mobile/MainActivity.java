@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
   @Override
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
+    DebugLog.init(this);
     setupLogging();
     getWindow().setStatusBarColor(BG);
     getWindow().setNavigationBarColor(BG);
@@ -534,13 +535,16 @@ public class MainActivity extends Activity {
       if (status != TextToSpeech.SUCCESS) log("tts init failed: " + status);
     });
     tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+      // A reply is spoken in chunks; only the last ("…-end") returns to idle, or the wake loop
+      // would re-arm between chunks and hear our own voice.
       @Override public void onStart(String id) { setVoiceState(3); }
-      @Override public void onDone(String id) { setVoiceState(0); }
-      @Override public void onError(String id) { setVoiceState(0); }
+      @Override public void onDone(String id) { if (id.endsWith("-end")) setVoiceState(0); }
+      @Override public void onError(String id) { DebugLog.i("tts", "error on " + id); setVoiceState(0); }
     });
     speech = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
     speech.setRecognitionListener(new android.speech.RecognitionListener() {
-      @Override public void onReadyForSpeech(Bundle params) {}
+      // The start beep has played by now: give the user their sound back.
+      @Override public void onReadyForSpeech(Bundle params) { anim.postDelayed(() -> muteListening(false), 400); }
       @Override public void onBeginningOfSpeech() {}
       @Override public void onRmsChanged(float rmsdB) {
         lastRms = Math.max(0.05f, Math.min(1f, (rmsdB + 2f) / 12f));
@@ -553,7 +557,8 @@ public class MainActivity extends Activity {
           return;
         }
         setVoiceState(0);
-        jarvisStatus.setText("didn't catch that (" + error + ")");
+        DebugLog.i("stt", "error " + error);
+        jarvisStatus.setText(sttError(error));
       }
       @Override public void onResults(Bundle results) {
         java.util.ArrayList<String> heard =
@@ -561,7 +566,8 @@ public class MainActivity extends Activity {
         if (heard == null || heard.isEmpty()) { setVoiceState(0); return; }
         String text = heard.get(0);
         if (listenMode == 1) {
-          if (hasWake(text)) wakeContinuation(text);
+          String rest = Wake.after(heard, wakePhrase());
+          if (rest != null) wakeContinuation(rest);
           else if (wakeMode) anim.postDelayed(MainActivity.this::listenForWake, 500);
           return;
         }
@@ -576,9 +582,10 @@ public class MainActivity extends Activity {
             partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
         if (h == null || h.isEmpty()) return;
         String text = h.get(0);
+        // Wake words are matched on the final result only: a partial ends at the wake word,
+        // before the command has been said.
         if (listenMode == 1) {
-          if (hasWake(text)) wakeContinuation(text);
-          else liveEcho(userEcho, text, MUTED);
+          liveEcho(userEcho, text, MUTED);
         } else {
           jarvisStatus.setText(text);
         }
@@ -603,9 +610,30 @@ public class MainActivity extends Activity {
     super.onPause();
   }
 
+  private boolean bubbleOn() { return getSharedPreferences("shaman", MODE_PRIVATE).getBoolean("bubble", false); }
+
+  /** One microphone: the bubble pauses while the app is in front and listens again when it leaves. */
+  private void tellBubble(String action) {
+    if (!bubbleOn()) return;
+    try {
+      Intent i = new Intent(this, OverlayService.class).setAction(action);
+      if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+      else startService(i);
+    } catch (Exception e) {
+      DebugLog.e("bubble", "cannot " + action, e);
+    }
+  }
+
+  @Override
+  protected void onStop() {
+    tellBubble("resume");
+    super.onStop();
+  }
+
   @Override
   protected void onResume() {
     super.onResume();
+    tellBubble("pause");
     if (pendingBubble && android.provider.Settings.canDrawOverlays(this)) {
       pendingBubble = false;
       setBubble(true);
@@ -759,13 +787,32 @@ public class MainActivity extends Activity {
 
   private String wakePhrase() { return customWake.isEmpty() ? "hey " + assistantName.toLowerCase() : customWake; }
 
-  private boolean hasWake(String text) {
-    return text.toLowerCase().contains(wakePhrase());
+  /** Speak markdown as plain text, chunked under TextToSpeech's input limit; a failure never leaves the orb stuck. */
+  private void speakReply(String markdown) {
+    java.util.List<String> parts = Voice.chunks(Voice.speakable(markdown), TextToSpeech.getMaxSpeechInputLength() - 1);
+    if (parts.isEmpty()) { setVoiceState(0); return; }
+    for (int i = 0; i < parts.size(); i++) {
+      String id = "turn-" + i + (i == parts.size() - 1 ? "-end" : "");
+      int r = tts.speak(parts.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, id);
+      if (r != TextToSpeech.SUCCESS) {
+        DebugLog.i("tts", "speak failed (" + r + ") on chunk " + i);
+        setVoiceState(0);
+        return;
+      }
+    }
   }
 
-  private String afterWake(String text) {
-    int i = text.toLowerCase().indexOf(wakePhrase());
-    return i < 0 ? "" : text.substring(i + wakePhrase().length()).trim().replaceAll("^[,.]?\\s*", "");
+  private static String sttError(int error) {
+    switch (error) {
+      case android.speech.SpeechRecognizer.ERROR_NO_MATCH:
+      case android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "didn't catch that · tap to try again";
+      case android.speech.SpeechRecognizer.ERROR_NETWORK:
+      case android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "speech recognition needs the network";
+      case android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "microphone permission is off";
+      case android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "the microphone is busy · try again";
+      case android.speech.SpeechRecognizer.ERROR_AUDIO: return "couldn't record audio";
+      default: return "speech error " + error;
+    }
   }
 
   private void updateAssistantPill() {
@@ -942,17 +989,22 @@ public class MainActivity extends Activity {
 
   private void listenForWake() {
     if (!wakeMode || listenMode != 1 || voiceState != 4) return;
+    muteListening(true);  // only for the start beep; onReadyForSpeech unmutes
     Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
     speech.startListening(intent);
   }
 
-  private void wakeContinuation(String heard) {
+  private void wakeContinuation(String rest) {
     speech.cancel();
-    String rest = afterWake(heard);
+    DebugLog.i("wake", "in-app wake -> \"" + rest + "\"");
     if (!rest.isEmpty()) {
-      if (streams > 0 || busyElsewhere) { jarvisStatus.setText("still replying · say it after the reply"); return; }
+      if (streams > 0 || busyElsewhere) {
+        jarvisStatus.setText("still replying · say it after the reply");
+        anim.postDelayed(this::listenForWake, 1200);  // stay armed
+        return;
+      }
       jarvisStatus.setText("you: " + rest);
       echo(userEcho, rest, MUTED, 2500);
       setVoiceState(2);
@@ -1044,6 +1096,7 @@ public class MainActivity extends Activity {
   }
 
   private void startListening() {
+    muteListening(true);  // only for the start beep; onReadyForSpeech unmutes
     Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
@@ -1798,7 +1851,9 @@ public class MainActivity extends Activity {
                 if (tts != null) {
                   tts.setPitch((float) pitch);
                   tts.setSpeechRate((float) rate);
-                  tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "turn");
+                  speakReply(spoken);
+                } else {
+                  setVoiceState(0);
                 }
               });
             }
