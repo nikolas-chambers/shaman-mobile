@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
   private String customWake = "";
   private boolean wakeMode;
   private int listenMode;  // 0 = command, 1 = wake word
+  private boolean pendingWakePermission;
   private final StringBuilder assistantEchoText = new StringBuilder();
   private volatile String sessionId = "";
   private View scrimView;
@@ -333,6 +334,7 @@ public class MainActivity extends Activity {
       assistantName = n;
       getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("assistant_name", n).apply();
       updateAssistantPill();
+      updateWakeToggle();
     });
     settingsPanel.addView(saveName, matchWrap(dp(16)));
     settingsPanel.addView(label("VOICE"), matchWrap(dp(6)));
@@ -358,7 +360,13 @@ public class MainActivity extends Activity {
       getSharedPreferences("shaman", MODE_PRIVATE).edit().putBoolean("wake_word", wakeMode).apply();
       updateWakeToggle();
     updatePersonalityView();
-      if (wakeMode && voiceState == 0) startWakeLoop();
+      if (wakeMode) {
+        pendingWakePermission = true;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED)
+          requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 7);
+        else startWakeLoop();
+      }
       else if (!wakeMode && listenMode == 1) {
         speech.cancel();
         setVoiceState(0);
@@ -768,6 +776,7 @@ public class MainActivity extends Activity {
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
     speech.startListening(intent);
+    jarvisStatus.setText("listening for \"" + wakePhrase() + "\"");
     setVoiceState(4);
   }
 
@@ -810,9 +819,12 @@ public class MainActivity extends Activity {
   @Override
   public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
     super.onRequestPermissionsResult(code, perms, results);
-    if (code == 7 && results.length > 0
-        && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening();
+    boolean granted = code == 7 && results.length > 0
+        && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    if (granted && pendingWakePermission) startWakeLoop();
+    else if (granted) startListening();
     else if (code == 7) jarvisStatus.setText("microphone permission is needed to listen");
+    pendingWakePermission = false;
   }
 
   private void startListening() {
@@ -856,7 +868,7 @@ public class MainActivity extends Activity {
           anim.post(pulse);
         }
         case 4 -> {
-          orb.setText("Hey " + assistantName);
+          orb.setText(wakePhrase());
           orb.setBackground(box(0xFF082F36, CYAN, 999));
           orb.setTextColor(CYAN);
           orb.setEnabled(true);
@@ -1420,6 +1432,7 @@ public class MainActivity extends Activity {
       show("error: " + e);
     } finally {
       runOnUiThread(() -> sendButton.setEnabled(true));
+      if (voiceState == 2) setVoiceState(0);
     }
   }
 
