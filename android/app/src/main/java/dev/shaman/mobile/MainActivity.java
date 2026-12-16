@@ -1204,13 +1204,40 @@ public class MainActivity extends Activity {
         java.util.ArrayList<String> ids = new java.util.ArrayList<>();
         ids.add("default");
         for (int i = 0; i < arr.length(); i++) ids.add(arr.getJSONObject(i).optString("id"));
-        runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
-            .setTitle("Model")
-            .setItems(ids.toArray(new String[0]), (d, which) -> {
-              sessModel = which == 0 ? "" : ids.get(which);
-              saveSessionSetting("model", sessModel);
-              updateSessionSettings();
-            }).show());
+        runOnUiThread(() -> {
+          LinearLayout box = new LinearLayout(this);
+          box.setOrientation(LinearLayout.VERTICAL);
+          box.setPadding(dp(16), dp(8), dp(16), dp(8));
+          EditText search = field("search models");
+          box.addView(search, matchWrap(dp(8)));
+          android.widget.ListView listView = new android.widget.ListView(this);
+          java.util.ArrayList<String> shown = new java.util.ArrayList<>(ids);
+          android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+              this, android.R.layout.simple_list_item_1, shown);
+          listView.setAdapter(adapter);
+          box.addView(listView, new LinearLayout.LayoutParams(
+              LinearLayout.LayoutParams.MATCH_PARENT, dp(320)));
+          android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+              .setTitle("Model").setView(box).setNegativeButton("close", null).create();
+          listView.setOnItemClickListener((parent, view, position, id) -> {
+            sessModel = shown.get(position).equals("default") ? "" : shown.get(position);
+            saveSessionSetting("model", sessModel);
+            updateSessionSettings();
+            dialog.dismiss();
+          });
+          search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void afterTextChanged(android.text.Editable e) {
+              String q = e.toString().trim().toLowerCase();
+              shown.clear();
+              for (String mid : ids)
+                if (q.isEmpty() || mid.toLowerCase().contains(q)) shown.add(mid);
+              adapter.notifyDataSetChanged();
+            }
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
+          });
+          dialog.show();
+        });
       } catch (Exception e) {
         status("models error: " + e.getMessage());
       }
