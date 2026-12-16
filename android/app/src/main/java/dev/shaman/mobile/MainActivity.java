@@ -65,7 +65,8 @@ public class MainActivity extends Activity {
   private boolean muted;
   private final StringBuilder assistantEchoText = new StringBuilder();
   private volatile String sessionId = "";
-  private volatile boolean sending;
+  private volatile int streams;  // open reply streams in this app
+  private volatile boolean busyElsewhere;  // the server says the session is busy
   private View scrimView;
   private TextView[] navViews;
   private LinearLayout[] panels;
@@ -913,7 +914,7 @@ public class MainActivity extends Activity {
     speech.cancel();
     String rest = afterWake(heard);
     if (!rest.isEmpty()) {
-      if (sending) { jarvisStatus.setText("still replying · say it after the reply"); return; }
+      if (streams > 0 || busyElsewhere) { jarvisStatus.setText("still replying · say it after the reply"); return; }
       jarvisStatus.setText("you: " + rest);
       echo(userEcho, rest, MUTED, 2500);
       setVoiceState(2);
@@ -1509,7 +1510,9 @@ public class MainActivity extends Activity {
         out.write("{}".getBytes());
       }
       int code = c.getResponseCode();
+      busyElsewhere = false;
       append("[stop] HTTP " + code + "\n", MUTED);
+      runOnUiThread(() -> sendButton.setText("Send"));
     } catch (Exception e) {
       status("stop error: " + e.getMessage());
     }
@@ -1598,9 +1601,7 @@ public class MainActivity extends Activity {
 
   private void sendMessage(String text) {
     if (text.isEmpty()) { setVoiceState(0); return; }
-    if (sending && !text.isEmpty()) {
-      // already streaming a reply; the server would answer 409
-    }
+    boolean counted = false;
     String style = sessPersonalityPrompt.isEmpty() ? personalityPrompt : sessPersonalityPrompt;
     String styled = style.isEmpty() ? text : "Style guidance for your reply: " + style + "\n\n" + text;
     setVoiceState(2);
@@ -1618,15 +1619,19 @@ public class MainActivity extends Activity {
         out.write(req.toString().getBytes());
       }
       int code = c.getResponseCode();
+      if (code == 409) {
+        busyElsewhere = true;
+        runOnUiThread(() -> sendButton.setText("Stop"));
+        show("This session is still working on the previous reply.\nTap Stop to abort it, or wait for it to finish.\n");
+        return;
+      }
       if (code == 404) {
         forgetSession("that session no longer exists on the server");
         return;
       }
-      if (code == 409) {
-        show("This session is still working on the previous reply.\nTap Stop to abort it, or wait for it to finish.\n");
-        return;
-      }
       if (code >= 400) { show("HTTP " + code + ": " + readAll(c.getErrorStream())); return; }
+      counted = true;
+      streams++;
       append("\n› " + text + "\n", MUTED);
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
       StringBuilder reply = new StringBuilder();
@@ -1678,8 +1683,8 @@ public class MainActivity extends Activity {
       log("error: " + e);
       show("error: " + e);
     } finally {
-      sending = false;
-      runOnUiThread(() -> sendButton.setText("Send"));
+      if (counted) streams--;
+      runOnUiThread(() -> sendButton.setText(streams > 0 || busyElsewhere ? "Stop" : "Send"));
       if (voiceState == 2) setVoiceState(0);
     }
   }
