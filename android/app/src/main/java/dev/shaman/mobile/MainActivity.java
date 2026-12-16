@@ -1064,7 +1064,13 @@ public class MainActivity extends Activity {
   private void loadCatalog() {
     io.execute(() -> {
       try {
-        String json = NativeCore.catalog();
+        String curated = "";
+        try (java.io.InputStream in = getAssets().open("models.json")) {
+          curated = readAll(in);
+        } catch (Exception e) {
+          log("no bundled model DB: " + e);
+        }
+        String json = NativeCore.catalog(curated);
         org.json.JSONArray providers = new org.json.JSONArray(json);
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int models = 0;

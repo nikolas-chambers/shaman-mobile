@@ -68,7 +68,7 @@ echo "== dex =="
 echo "== package =="
 run_x86 "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
 run_x86 "$BT/aapt2" link -o "$OUT/base.apk" --manifest app/src/main/AndroidManifest.xml \
-  -I "$PLATFORM/android.jar" --min-sdk-version 24 --target-sdk-version 35 -R "$OUT/res.zip" --auto-add-overlay
+  -I "$PLATFORM/android.jar" -A app/src/main/assets --min-sdk-version 24 --target-sdk-version 35 -R "$OUT/res.zip" --auto-add-overlay
 
 cd "$OUT"
 cp base.apk unsigned.apk
