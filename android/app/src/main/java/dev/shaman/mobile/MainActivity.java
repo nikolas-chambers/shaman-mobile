@@ -602,6 +602,9 @@ public class MainActivity extends Activity {
 
   @Override
   protected void onPause() {
+    // Hand the mic to the bubble now, while still visible: Android 14+ won't let it start
+    // listening once the app is in the background.
+    tellBubble("resume");
     muteListening(false);
     if (speech != null && listenMode == 1) {
       speech.cancel();
@@ -624,11 +627,6 @@ public class MainActivity extends Activity {
     }
   }
 
-  @Override
-  protected void onStop() {
-    tellBubble("resume");
-    super.onStop();
-  }
 
   @Override
   protected void onResume() {
@@ -1269,6 +1267,7 @@ public class MainActivity extends Activity {
   }
 
   private static synchronized void log(String message) {
+    DebugLog.i("app", message);
     if (logFile == null) return;
     try (java.io.FileWriter w = new java.io.FileWriter(logFile, true)) {
       w.write(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(new java.util.Date())
@@ -1330,6 +1329,7 @@ public class MainActivity extends Activity {
     String url = reqUrl.isEmpty() ? base() : reqUrl;
     HttpURLConnection c = (HttpURLConnection) new URL(url + path).openConnection();
     c.setRequestMethod(method);
+    DebugLog.i("net", method + " " + path);  // never the token
     c.setConnectTimeout(5000);
     // A streamed message can run long; everything else should fail fast.
     c.setReadTimeout(path.contains("/message") ? 600000 : 20000);
@@ -1774,6 +1774,94 @@ public class MainActivity extends Activity {
     }
   }
 
+  /**
+   * Render one SSE stream until the turn ends. Returns true on done/error, false if the stream
+   * ended first (connection lost). With session set, other sessions' events (/event) are skipped.
+   */
+  private boolean pump(BufferedReader r, StringBuilder reply, String session) throws Exception {
+    String event = "";
+    for (String line; (line = r.readLine()) != null; ) {
+      if (line.startsWith("event: ")) { event = line.substring(7).trim(); continue; }
+      if (!line.startsWith("data: ")) continue;
+      JSONObject d = new JSONObject(line.substring(6));
+      if (session != null && !session.equals(d.optString("session"))) continue;
+      if ("text".equals(event)) {
+        reply.append(d.optString("text"));
+        append(d.optString("text"), FG);
+        assistantEchoText.append(d.optString("text"));
+        String tail = assistantEchoText.toString();
+        if (tail.length() > 400) tail = "…" + tail.substring(tail.length() - 400);
+        liveEcho(assistantEcho, tail, FG);
+      }
+      else if ("tool_start".equals(event)) append("\n» " + d.optString("name") + " " + d.optString("input") + "\n", MUTED);
+      else if ("permission".equals(event)) {
+        append("\n[permission] " + d.optString("title") + "\n", AMBER);
+        askPermission(d.optString("id"), d.optString("title"));
+      }
+      else if ("question".equals(event)) {
+        append("\n[question] " + d.optString("question") + "\n", AMBER);
+        askQuestion(d);
+      }
+      else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
+      else if ("done".equals(event)) {
+        append("\n[done · " + money(d.optDouble("cost", 0)) + " · "
+            + d.optLong("input_tokens", 0) + " in / " + d.optLong("output_tokens", 0) + " out]\n", GREEN);
+        String spoken = reply.toString().trim();
+        boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
+        echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
+        if (!speak || spoken.isEmpty()) setVoiceState(0);
+        if (speak && !spoken.isEmpty()) {
+          String speaker = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
+          double pitch = sessPitch > 0 ? sessPitch : personaPitch;
+          double rate = sessRate > 0 ? sessRate : personaRate;
+          runOnUiThread(() -> {
+            jarvisStatus.setText(speaker + ": " + spoken);
+            if (tts != null) {
+              tts.setPitch((float) pitch);
+              tts.setSpeechRate((float) rate);
+              speakReply(spoken);
+            } else {
+              setVoiceState(0);
+            }
+          });
+        }
+        return true;
+      }
+      if ("error".equals(event)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The stream dropped (Wi-Fi change, screen off) but the server keeps working: follow the turn on
+   * /event until it ends, or reload the transcript if it already has. Retries for about 5 minutes.
+   */
+  private boolean resume(String session, StringBuilder reply) {
+    for (int attempt = 0; attempt < 60; attempt++) {
+      try {
+        if (attempt > 0) Thread.sleep(5000);
+        HttpURLConnection ev = open("/event", "GET");
+        ev.setReadTimeout(60000);  // the server pings /event every 15 s
+        BufferedReader r = new BufferedReader(new InputStreamReader(ev.getInputStream()));
+        // Subscribe first, then ask: a turn that ends in between is caught either way.
+        HttpURLConnection st = open("/session/" + session, "GET");
+        if (st.getResponseCode() == 200 && !new JSONObject(readAll(st.getInputStream())).optBoolean("busy", true)) {
+          ev.disconnect();
+          DebugLog.i("net", "resume: turn already finished; reloading");
+          loadHistory();
+          if (voiceState == 2) setVoiceState(0);
+          return true;
+        }
+        append("\n[reconnected]\n", MUTED);
+        DebugLog.i("net", "resume: following /event (attempt " + attempt + ")");
+        if (pump(r, reply, session)) return true;
+      } catch (Exception e) {
+        DebugLog.e("net", "resume attempt " + attempt, e);
+      }
+    }
+    return false;
+  }
+
   private void sendMessage(String text) {
     if (text.isEmpty()) { setVoiceState(0); return; }
     boolean counted = false;
@@ -1812,54 +1900,16 @@ public class MainActivity extends Activity {
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
       StringBuilder reply = new StringBuilder();
       assistantEchoText.setLength(0);
-      String event = "";
-      for (String line; (line = r.readLine()) != null; ) {
-        if (line.startsWith("event: ")) event = line.substring(7).trim();
-        else if (line.startsWith("data: ")) {
-          JSONObject d = new JSONObject(line.substring(6));
-          if ("text".equals(event)) {
-            reply.append(d.optString("text"));
-            append(d.optString("text"), FG);
-            assistantEchoText.append(d.optString("text"));
-            String tail = assistantEchoText.toString();
-            if (tail.length() > 400) tail = "…" + tail.substring(tail.length() - 400);
-            liveEcho(assistantEcho, tail, FG);
-          }
-          else if ("tool_start".equals(event)) append("\n» " + d.optString("name") + " " + d.optString("input") + "\n", MUTED);
-          else if ("permission".equals(event)) {
-            append("\n[permission] " + d.optString("title") + "\n", AMBER);
-            askPermission(d.optString("id"), d.optString("title"));
-          }
-          else if ("question".equals(event)) {
-            append("\n[question] " + d.optString("question") + "\n", AMBER);
-            askQuestion(d);
-          }
-          else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
-          else if ("done".equals(event)) {
-            append("\n[done · " + money(d.optDouble("cost", 0)) + " · "
-                + d.optLong("input_tokens", 0) + " in / " + d.optLong("output_tokens", 0) + " out]\n", GREEN);
-            String spoken = reply.toString().trim();
-            boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
-            echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
-            if (!speak || spoken.isEmpty()) setVoiceState(0);
-            if (speak && !spoken.isEmpty()) {
-              String speaker = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
-              double pitch = sessPitch > 0 ? sessPitch : personaPitch;
-              double rate = sessRate > 0 ? sessRate : personaRate;
-              runOnUiThread(() -> {
-                jarvisStatus.setText(speaker + ": " + spoken);
-                if (tts != null) {
-                  tts.setPitch((float) pitch);
-                  tts.setSpeechRate((float) rate);
-                  speakReply(spoken);
-                } else {
-                  setVoiceState(0);
-                }
-              });
-            }
-            break;
-          }
-        }
+      boolean finished;
+      try {
+        finished = pump(r, reply, null);
+      } catch (java.io.IOException e) {
+        DebugLog.e("net", "stream dropped", e);
+        finished = false;
+      }
+      if (!finished) {
+        append("\n[connection lost · reconnecting…]\n", AMBER);
+        if (!resume(sessionId, reply)) show("Lost the connection to shaman. The reply will be in the session when it's back.");
       }
     } catch (Exception e) {
       log("error: " + e);

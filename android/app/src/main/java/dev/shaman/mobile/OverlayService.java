@@ -37,6 +37,7 @@ public class OverlayService extends Service {
   private boolean muted;
   private String wakePhrase = "hey assistant";
   private boolean active;
+  private int idleErrors, readyLogged;
 
   @Override
   public IBinder onBind(Intent intent) {
@@ -183,6 +184,7 @@ public class OverlayService extends Service {
     speech.setRecognitionListener(new RecognitionListener() {
       // The start beep has played: unmute so music and notifications aren't silenced while armed.
       @Override public void onReadyForSpeech(android.os.Bundle params) {
+        if (readyLogged++ < 3) DebugLog.i("bubble", "recognizer ready");
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> mute(false), 400);
       }
       @Override public void onBeginningOfSpeech() {}
@@ -194,8 +196,9 @@ public class OverlayService extends Service {
       @Override public void onError(int error) {
         if (!active) return;
         // NO_MATCH / SPEECH_TIMEOUT are the normal "heard nothing" cycle; log the rest.
-        if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-          DebugLog.i("bubble", "recognizer error " + error);
+        // NO_MATCH / SPEECH_TIMEOUT are the normal idle cycle: log a sample, everything else always.
+        boolean idle = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+        if (!idle || idleErrors++ % 20 == 0) DebugLog.i("bubble", "recognizer error " + error + (idle ? " (idle x" + idleErrors + ")" : ""));
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         h.postDelayed(OverlayService.this::listen, 2000);
       }
@@ -204,6 +207,8 @@ public class OverlayService extends Service {
       @Override public void onPartialResults(android.os.Bundle partial) {}
 
       @Override public void onResults(android.os.Bundle results) {
+        java.util.ArrayList<String> h = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        DebugLog.i("bubble", "heard " + h);
         if (!check(results) && active) listen();
       }
     });
