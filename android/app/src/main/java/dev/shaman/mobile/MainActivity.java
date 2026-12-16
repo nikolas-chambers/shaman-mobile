@@ -254,7 +254,7 @@ public class MainActivity extends Activity {
     personaPitch = Double.parseDouble(prefs.getString("persona_pitch", String.valueOf(personaPitch)));
     personaRate = Double.parseDouble(prefs.getString("persona_rate", String.valueOf(personaRate)));
     if (prefs.contains("url")) urlField.setText(prefs.getString("url", ""));
-    if (prefs.contains("token")) tokenField.setText(prefs.getString("token", ""));
+    tokenField.setText(SecureStore.get(prefs, "token"));
     connectPanel.addView(tokenField, matchWrap(dp(8)));
     connectStatus = label("not connected");
     connectPanel.addView(connectStatus, matchWrap(dp(6)));
@@ -971,7 +971,32 @@ public class MainActivity extends Activity {
     handleWakeIntent(intent);
   }
 
+  /** shaman://connect?url=...&token=...&name=... from `shaman serve --pair=app`: fill in, save, list sessions. */
+  private boolean handlePairIntent(Intent intent) {
+    android.net.Uri u = intent == null ? null : intent.getData();
+    if (u == null || !"shaman".equals(u.getScheme()) || !"connect".equals(u.getHost())) return false;
+    intent.setData(null);  // handle once, not again on rotation
+    String url = u.getQueryParameter("url"), token = u.getQueryParameter("token"), name = u.getQueryParameter("name");
+    if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+      status("pairing link has no valid server url");
+      return true;
+    }
+    if (!url.equals(base())) {  // a session id from another server means nothing here
+      sessionId = "";
+      sessionLabel.setText("no session");
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().remove("session").apply();
+    }
+    urlField.setText(url);
+    tokenField.setText(token == null ? "" : token);
+    capture();
+    selectTab(1);
+    status("paired with " + (name == null || name.isEmpty() ? url : name));
+    listSessions();
+    return true;
+  }
+
   private void handleWakeIntent(Intent intent) {
+    if (handlePairIntent(intent)) return;
     if (intent == null) return;
     String wake = intent.getStringExtra("wake_text");
     if (wake == null) return;
@@ -1213,10 +1238,9 @@ public class MainActivity extends Activity {
   }
 
   private void capture() {
-    getSharedPreferences("shaman", MODE_PRIVATE).edit()
-        .putString("url", reqUrl = base())
-        .putString("token", reqToken = tokenField.getText().toString().trim())
-        .apply();
+    android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
+    prefs.edit().putString("url", reqUrl = base()).apply();
+    SecureStore.put(prefs, "token", reqToken = tokenField.getText().toString().trim());
     reqUrl = base();
     reqToken = tokenField.getText().toString().trim();
   }
@@ -1534,6 +1558,54 @@ public class MainActivity extends Activity {
         .show());
   }
 
+  /** The agent's question tool: pick option(s), or type an answer when it offers none. Skip sends "". */
+  private void askQuestion(JSONObject q) {
+    String id = q.optString("id");
+    JSONArray opts = q.optJSONArray("options");
+    String[] items = new String[opts == null ? 0 : opts.length()];
+    for (int i = 0; i < items.length; i++) {
+      Object o = opts.opt(i);
+      items[i] = o instanceof JSONObject ? ((JSONObject) o).optString("label", o.toString()) : String.valueOf(o);
+    }
+    boolean multiple = q.optBoolean("multiple");
+    runOnUiThread(() -> {
+      android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
+          .setTitle(q.optString("question", "Question"))
+          .setCancelable(false)
+          .setNegativeButton("Skip", (d, w) -> answerQuestion(id, ""));
+      if (items.length == 0) {
+        EditText input = new EditText(this);
+        b.setView(input).setPositiveButton("Answer", (d, w) -> answerQuestion(id, input.getText().toString().trim()));
+      } else if (multiple) {
+        boolean[] checked = new boolean[items.length];
+        b.setMultiChoiceItems(items, checked, (d, w, on) -> checked[w] = on).setPositiveButton("Answer", (d, w) -> {
+          StringBuilder sb = new StringBuilder();
+          for (int i = 0; i < items.length; i++) if (checked[i]) sb.append(sb.length() > 0 ? ", " : "").append(items[i]);
+          answerQuestion(id, sb.toString());
+        });
+      } else {
+        b.setItems(items, (d, w) -> answerQuestion(id, items[w]));
+      }
+      b.show();
+    });
+  }
+
+  private void answerQuestion(String id, String answer) {
+    io.execute(() -> {
+      try {
+        HttpURLConnection c = open("/question/" + id, "POST");
+        try (OutputStream out = c.getOutputStream()) {
+          out.write(new JSONObject().put("answer", answer).toString().getBytes());
+        }
+        int code = c.getResponseCode();
+        if (code >= 400) status("question HTTP " + code);
+        else append("[answer] " + (answer.isEmpty() ? "(skipped)" : answer) + "\n", MUTED);
+      } catch (Exception e) {
+        status("question error: " + e.getMessage());
+      }
+    });
+  }
+
   private void answerPermission(String id, String reply) {
     io.execute(() -> {
       try {
@@ -1704,6 +1776,10 @@ public class MainActivity extends Activity {
           else if ("permission".equals(event)) {
             append("\n[permission] " + d.optString("title") + "\n", AMBER);
             askPermission(d.optString("id"), d.optString("title"));
+          }
+          else if ("question".equals(event)) {
+            append("\n[question] " + d.optString("question") + "\n", AMBER);
+            askQuestion(d);
           }
           else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
           else if ("done".equals(event)) {
