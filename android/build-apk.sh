@@ -5,13 +5,13 @@
 #   ./build-apk.sh
 #
 # Environment (defaults in brackets):
-#   ANDROID_HOME        Android SDK            [~/Android/sdk]
+#   ANDROID_HOME        Android SDK            [~/android-sdk]
 #   SHAMAN_CLI_DIR      shaman-cli checkout   [~/nikc/repos/shaman-cli]
 #   SHAMAN_DEPS_INCLUDE dir with nlohmann/json.hpp [auto-detect]
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/sdk}"
+ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
 # Prefer a pinned submodule (third_party/shaman-cli), then an explicit env
 # path, then a sibling checkout. shaman-cli is the dependency; never embed
 # this app repo into shaman-cli.
@@ -31,9 +31,12 @@ fi
 [ -f "$SHAMAN_CLI_DIR/CMakeLists.txt" ] || { echo "shaman-cli not found: $SHAMAN_CLI_DIR"; exit 2; }
 [ -n "${SHAMAN_DEPS_INCLUDE:-}" ] || { echo "nlohmann/json.hpp not found (set SHAMAN_DEPS_INCLUDE)"; exit 2; }
 
-# Build-tools binaries are x86_64; on arm64 hosts run them under qemu user-mode.
-run_x86() {
-  if [ "$(uname -m)" = aarch64 ] && command -v qemu-x86_64-static >/dev/null; then
+# Google ships x86_64 build-tools; an SDK may mix in arm64 ones. Run each natively, or under
+# qemu user-mode only when it is an x86_64 ELF (e_machine 0x3e) on an arm64 host.
+run_tool() {
+  local machine
+  machine="$(od -An -tx1 -j18 -N1 "$1" 2>/dev/null | tr -d ' ')"
+  if [ "$(uname -m)" = aarch64 ] && [ "$machine" = 3e ] && command -v qemu-x86_64-static >/dev/null; then
     qemu-x86_64-static "$@"
   else
     "$@"
@@ -57,6 +60,9 @@ cmake --build "$OUT/native"
 cp "$OUT/native/libshaman_jni.so" "$OUT/lib/arm64-v8a/"
 # libc++ is shared (the NDK standard): package it next to our library.
 cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/lib/arm64-v8a/"
+# Some NDKs ship libc++ with debug info (9 MB vs 2 MB): strip what we package.
+STRIP="$(command -v llvm-strip || true)"
+[ -n "$STRIP" ] && "$STRIP" --strip-unneeded "$OUT"/lib/arm64-v8a/*.so
 
 echo "== java =="
 find app/src/main/java -name '*.java' > "$OUT/sources.txt"
@@ -66,15 +72,15 @@ echo "== dex =="
 "$BT/d8" --release --min-api 24 --lib "$PLATFORM/android.jar" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
 
 echo "== package =="
-run_x86 "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
-run_x86 "$BT/aapt2" link -o "$OUT/base.apk" --manifest app/src/main/AndroidManifest.xml \
+run_tool "$BT/aapt2" compile --dir app/src/main/res -o "$OUT/res.zip"
+run_tool "$BT/aapt2" link -o "$OUT/base.apk" --manifest app/src/main/AndroidManifest.xml \
   -I "$PLATFORM/android.jar" -A app/src/main/assets --min-sdk-version 24 --target-sdk-version 35 -R "$OUT/res.zip" --auto-add-overlay
 
 cd "$OUT"
 cp base.apk unsigned.apk
 zip -q -j unsigned.apk dex/classes.dex
 zip -q -r unsigned.apk lib/
-run_x86 "$BT/zipalign" -P 16 -f 4 unsigned.apk aligned.apk  # 16 KB page alignment for Android 15+
+run_tool "$BT/zipalign" -P 16 -f 4 unsigned.apk aligned.apk  # 16 KB page alignment for Android 15+
 
 if [ ! -f "$KEYSTORE" ]; then
   "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
