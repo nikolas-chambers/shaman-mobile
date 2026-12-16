@@ -12,6 +12,7 @@ import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -40,21 +41,29 @@ public class MainActivity extends Activity {
       RED = 0xFFEF6B6B, GREEN = 0xFF6FD98A;
 
   private static java.io.File logFile;
-  private final java.util.concurrent.ExecutorService io = Executors.newSingleThreadExecutor();
+  private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(3);  // a stream must not block later calls
   private EditText urlField, tokenField, promptField;
-  private TextView output, sessionLabel, nativeView, nativeCatalog, jarvisStatus;
-  private LinearLayout nativePanel, jarvisPanel;
-  private Button micButton;
-  private TextView[] tabViews;
-  private LinearLayout[] panels;
-  private boolean speakReplies = true;
-  private TextToSpeech tts;
-  private LinearLayout sessionsBox, sessionPanel, connectPanel;
+  private TextView output, sessionLabel, sessionSettings, nativeView, nativeCatalog, jarvisStatus, sectionTitle, connectStatus, assistantPill;
+  private LinearLayout sessionsBox, sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel, drawer;
   private ScrollView transcriptScroll;
-  private volatile String sessionId = "";
-  private String reqUrl = "", reqToken = "";  // captured on the UI thread before a request
-  private TextView connectStatus;
   private Button listButton, newButton, sendButton;
+  private String reqUrl = "", reqToken = "";
+  private String assistantName = "Assistant";
+  private String sessModel = "", sessEffort = "", sessAgent = "";
+  private volatile String sessionId = "";
+  private View scrimView;
+  private TextView[] navViews;
+  private LinearLayout[] panels;
+  private TextView orb;
+  private WaveView wave;
+  private android.speech.SpeechRecognizer speech;
+  private int voiceState;  // 0 idle, 1 listening, 2 thinking, 3 speaking
+  private float lastRms;
+  private final android.os.Handler anim = new android.os.Handler(android.os.Looper.getMainLooper());
+  private boolean speakReplies = true;
+  private TextView voiceToggleView;
+  private TextToSpeech tts;
+  private static final String[] TAB_NAMES = {"Session", "Connect", "Native", "Assistant", "Settings"};
 
   private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density); }
 
@@ -70,42 +79,48 @@ public class MainActivity extends Activity {
   protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     setupLogging();
-
     getWindow().setStatusBarColor(BG);
     getWindow().setNavigationBarColor(BG);
-    LinearLayout root = new LinearLayout(this);
-    root.setOrientation(LinearLayout.VERTICAL);
+
+    FrameLayout root = new FrameLayout(this);
     root.setBackgroundColor(BG);
-    int pad = dp(16);
     root.setOnApplyWindowInsetsListener((v, insets) -> {
       int top, bottom;
       if (android.os.Build.VERSION.SDK_INT >= 30) {
         android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
         android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
         top = bars.top;
-        // Android 15 edge-to-edge: the keyboard is an inset, not a window resize.
-        bottom = Math.max(bars.bottom, ime.bottom);
+        bottom = Math.max(bars.bottom, ime.bottom);  // Android 15: the keyboard is an inset
       } else {
         top = insets.getSystemWindowInsetTop();
         bottom = insets.getSystemWindowInsetBottom();
       }
-      v.setPadding(pad, pad + top, pad, pad + bottom);
+      v.setPadding(0, top, 0, bottom);
       return insets;
     });
 
-    // header: shaman · mobile  + native core pill
+    int pad = dp(16);
+
+    // ---- content: one header row, then a full-size panel host ----
+    LinearLayout content = new LinearLayout(this);
+    content.setOrientation(LinearLayout.VERTICAL);
+    content.setPadding(pad, pad, pad, pad);
+
     LinearLayout header = new LinearLayout(this);
     header.setOrientation(LinearLayout.HORIZONTAL);
     header.setGravity(Gravity.CENTER_VERTICAL);
-    TextView brand = new TextView(this);
-    SpannableStringBuilder b = new SpannableStringBuilder("shaman");
-    b.setSpan(new ForegroundColorSpan(CYAN), 0, 6, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-    b.append(" mobile");
-    b.setSpan(new ForegroundColorSpan(MUTED), 6, b.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-    brand.setText(b);
-    brand.setTextSize(22);
-    brand.setTypeface(Typeface.DEFAULT_BOLD);
-    header.addView(brand, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    TextView burger = new TextView(this);
+    burger.setText("\u2630");  // hamburger
+    burger.setTextSize(22);
+    burger.setTextColor(CYAN);
+    burger.setPadding(dp(2), dp(4), dp(14), dp(4));
+    burger.setOnClickListener(v -> toggleDrawer());
+    header.addView(burger);
+    sectionTitle = new TextView(this);
+    sectionTitle.setTextColor(FG);
+    sectionTitle.setTextSize(18);
+    sectionTitle.setTypeface(Typeface.DEFAULT_BOLD);
+    header.addView(sectionTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     nativeView = new TextView(this);
     nativeView.setTextSize(11);
     nativeView.setGravity(Gravity.CENTER);
@@ -121,26 +136,28 @@ public class MainActivity extends Activity {
       log("native core unavailable: " + t);
     }
     header.addView(nativeView);
-    root.addView(header, matchWrap(dp(8)));
+    content.addView(header, matchWrap(dp(10)));
 
-    // tabs
-    LinearLayout tabs = new LinearLayout(this);
-    tabs.setOrientation(LinearLayout.HORIZONTAL);
-    String[] names = {"Session", "Connect", "Native", "Jarvis"};
-    tabViews = new TextView[names.length];
-    for (int i = 0; i < names.length; i++) {
-      tabViews[i] = tab(names[i]);
-      int which = i;
-      tabViews[i].setOnClickListener(v -> selectTab(which));
-      tabs.addView(tabViews[i], new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-    }
-    root.addView(tabs, matchWrap(dp(12)));
+    FrameLayout panelHost = new FrameLayout(this);
 
     // ---- Session panel ----
     sessionPanel = new LinearLayout(this);
     sessionPanel.setOrientation(LinearLayout.VERTICAL);
-    sessionLabel = label("no session · tap Connect to pick one");
-    sessionPanel.addView(sessionLabel, matchWrap(dp(6)));
+    LinearLayout sessionHeader = new LinearLayout(this);
+    sessionHeader.setOrientation(LinearLayout.HORIZONTAL);
+    sessionHeader.setGravity(Gravity.CENTER_VERTICAL);
+    sessionLabel = label("no session · open the menu to pick one");
+    sessionHeader.addView(sessionLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    TextView gear = new TextView(this);
+    gear.setText("\u2699");
+    gear.setTextSize(20);
+    gear.setTextColor(CYAN);
+    gear.setPadding(dp(10), dp(2), dp(2), dp(2));
+    gear.setOnClickListener(v -> sessionSettingsDialog());
+    sessionHeader.addView(gear);
+    sessionPanel.addView(sessionHeader, matchWrap(dp(2)));
+    sessionSettings = label("model: default · thinking: default · agent: default");
+    sessionPanel.addView(sessionSettings, matchWrap(dp(6)));
 
     transcriptScroll = new ScrollView(this);
     output = new TextView(this);
@@ -178,6 +195,10 @@ public class MainActivity extends Activity {
     urlField.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
     connectPanel.addView(urlField, matchWrap(dp(8)));
     tokenField = field("token (optional on loopback)");
+    android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
+    assistantName = prefs.getString("assistant_name", assistantName);
+    if (prefs.contains("url")) urlField.setText(prefs.getString("url", ""));
+    if (prefs.contains("token")) tokenField.setText(prefs.getString("token", ""));
     connectPanel.addView(tokenField, matchWrap(dp(8)));
     connectStatus = label("not connected");
     connectPanel.addView(connectStatus, matchWrap(dp(6)));
@@ -224,53 +245,187 @@ public class MainActivity extends Activity {
     nativePanel.addView(nativeScroll, new LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
-    // ---- Jarvis panel (alpha): speak a task, hear the answer ----
+    // ---- Assistant panel (alpha): speak a task, watch the waves, hear the answer ----
     jarvisPanel = new LinearLayout(this);
     jarvisPanel.setOrientation(LinearLayout.VERTICAL);
-    TextView jarvisPill = new TextView(this);
-    jarvisPill.setText("JARVIS · ALPHA");
-    jarvisPill.setTextColor(CYAN);
-    jarvisPill.setTextSize(11);
-    jarvisPill.setGravity(Gravity.CENTER);
-    jarvisPill.setBackground(box(0xFF082F36, CYAN, 999));
-    jarvisPill.setPadding(dp(10), dp(4), dp(10), dp(4));
     LinearLayout pillRow = new LinearLayout(this);
-    pillRow.addView(jarvisPill);
+    pillRow.setGravity(Gravity.CENTER_HORIZONTAL);
+    assistantPill = new TextView(this);
+    assistantPill.setText(assistantName.toUpperCase() + " · ALPHA");
+    assistantPill.setTextColor(CYAN);
+    assistantPill.setTextSize(11);
+    assistantPill.setGravity(Gravity.CENTER);
+    assistantPill.setBackground(box(0xFF082F36, CYAN, 999));
+    assistantPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+    pillRow.addView(assistantPill);
     jarvisPanel.addView(pillRow, matchWrap(dp(10)));
+
+    FrameLayout stage = new FrameLayout(this);
+    LinearLayout stageColumn = new LinearLayout(this);
+    stageColumn.setOrientation(LinearLayout.VERTICAL);
+    stageColumn.setGravity(Gravity.CENTER);
+    wave = new WaveView(this);
+    wave.setColor(CYAN);
+    stageColumn.addView(wave, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, dp(120)));
+    orb = new TextView(this);
+    orb.setTextSize(18);
+    orb.setTypeface(Typeface.DEFAULT_BOLD);
+    orb.setGravity(Gravity.CENTER);
+    LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(150), dp(150));
+    orbLp.topMargin = dp(18);
+    orbLp.gravity = Gravity.CENTER_HORIZONTAL;
+    stageColumn.addView(orb, orbLp);
     jarvisStatus = new TextView(this);
-    jarvisStatus.setText("Tap Speak, say a task, and shaman answers out loud.\nRuns against the session on the Connect tab.");
     jarvisStatus.setTextColor(MUTED);
     jarvisStatus.setTextSize(14);
-    jarvisPanel.addView(jarvisStatus, matchWrap(dp(12)));
-    TextView voiceToggle = new TextView(this);
-    voiceToggle.setTextColor(CYAN);
-    voiceToggle.setTextSize(13);
-    voiceToggle.setPadding(dp(2), dp(6), dp(2), dp(6));
-    voiceToggle.setText("🔊 voice replies · on");
-    voiceToggle.setOnClickListener(v -> {
-      speakReplies = !speakReplies;
-      voiceToggle.setText(speakReplies ? "🔊 voice replies · on" : "🔇 voice replies · off");
-      if (!speakReplies && tts != null) tts.stop();
-    });
-    jarvisPanel.addView(voiceToggle, matchWrap(dp(4)));
-    micButton = button("● Speak", true);
-    micButton.setTextSize(18);
-    micButton.setPadding(dp(18), dp(16), dp(18), dp(16));
-    micButton.setOnClickListener(v -> listen());
-    jarvisPanel.addView(micButton, matchWrap(dp(12)));
-    TextView jarvisHint = label("Speech uses the system recognizer; replies use the system TTS engine.");
-    jarvisPanel.addView(jarvisHint, matchWrap(0));
+    jarvisStatus.setGravity(Gravity.CENTER);
+    jarvisStatus.setPadding(dp(6), dp(16), dp(6), dp(6));
+    stageColumn.addView(jarvisStatus, matchWrap(dp(6)));
+    stage.addView(stageColumn, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    jarvisPanel.addView(stage, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    jarvisPanel.addView(label("Voice runs through the system recognizer and TTS engine; replies follow the session on the Connect tab."), matchWrap(0));
+    orb.setOnClickListener(v -> onVoiceTap());
+    setVoiceState(0);
+    jarvisStatus.setText("Tap Speak and say a task.");
 
-    panels = new LinearLayout[] {sessionPanel, connectPanel, nativePanel, jarvisPanel};
+    // ---- Settings panel ----
+    settingsPanel = new LinearLayout(this);
+    settingsPanel.setOrientation(LinearLayout.VERTICAL);
+    settingsPanel.addView(label("ASSISTANT"), matchWrap(dp(6)));
+    EditText nameField = field("assistant name");
+    nameField.setText(assistantName);
+    settingsPanel.addView(nameField, matchWrap(dp(8)));
+    Button saveName = button("Save name", true);
+    saveName.setOnClickListener(v -> {
+      String n = nameField.getText().toString().trim();
+      if (n.isEmpty()) return;
+      assistantName = n;
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("assistant_name", n).apply();
+      assistantPill.setText(assistantName.toUpperCase() + " · ALPHA");
+    });
+    settingsPanel.addView(saveName, matchWrap(dp(16)));
+    settingsPanel.addView(label("VOICE"), matchWrap(dp(6)));
+    voiceToggleView = new TextView(this);
+    voiceToggleView.setTextColor(CYAN);
+    voiceToggleView.setTextSize(15);
+    voiceToggleView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    voiceToggleView.setOnClickListener(v -> toggleVoice());
+    updateVoiceToggle();
+    settingsPanel.addView(voiceToggleView, matchWrap(dp(8)));
+    Button testVoice = button("Test voice", false);
+    testVoice.setOnClickListener(v -> {
+      if (tts != null) tts.speak("Shaman here. Voice is working.", TextToSpeech.QUEUE_FLUSH, null, "test");
+    });
+    settingsPanel.addView(testVoice, matchWrap(dp(14)));
+    settingsPanel.addView(label("CONNECTION"), matchWrap(dp(6)));
+    settingsPanel.addView(label("The server URL and token are remembered between launches."), matchWrap(0));
+
+    panels = new LinearLayout[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel};
     for (LinearLayout panel : panels)
-      root.addView(panel, new LinearLayout.LayoutParams(
-          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+      panelHost.addView(panel, new FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    content.addView(panelHost, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    root.addView(content, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+    // ---- drawer + scrim ----
+    scrimView = new View(this);
+    scrimView.setBackgroundColor(0x99000000);
+    scrimView.setVisibility(View.GONE);
+    scrimView.setOnClickListener(v -> closeDrawer());
+    root.addView(scrimView, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+    drawer = new LinearLayout(this);
+    drawer.setOrientation(LinearLayout.VERTICAL);
+    drawer.setBackgroundColor(PANEL);
+    drawer.setElevation(dp(12));
+    drawer.setPadding(dp(18), dp(18), dp(18), dp(18));
+    SpannableStringBuilder brandText = new SpannableStringBuilder("shaman");
+    brandText.setSpan(new ForegroundColorSpan(CYAN), 0, brandText.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    brandText.append(" mobile");
+    brandText.setSpan(new ForegroundColorSpan(MUTED), 6, brandText.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+    TextView brandView = new TextView(this);
+    brandView.setText(brandText);
+    brandView.setTextSize(24);
+    brandView.setTypeface(Typeface.DEFAULT_BOLD);
+    drawer.addView(brandView, matchWrap(dp(2)));
+    drawer.addView(label("a coding agent for your terminal"), matchWrap(dp(18)));
+
+    navViews = new TextView[TAB_NAMES.length];
+    for (int i = 0; i < TAB_NAMES.length; i++) {
+      int which = i;
+      TextView item = new TextView(this);
+      item.setText(TAB_NAMES[i]);
+      item.setTextSize(15.5f);
+      item.setPadding(dp(12), dp(12), dp(12), dp(12));
+      item.setOnClickListener(v -> {
+        selectTab(which);
+        closeDrawer();
+      });
+      navViews[i] = item;
+      drawer.addView(item, matchWrap(dp(4)));
+    }
+    drawer.addView(new TextView(this), new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    drawer.addView(label("shaman-cli · MIT · v0.1"), matchWrap(0));
+
+    FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(
+        dp(280), FrameLayout.LayoutParams.MATCH_PARENT);
+    drawerLp.gravity = Gravity.START;
+    drawer.setVisibility(View.GONE);
+    root.addView(drawer, drawerLp);
 
     setContentView(root);
     root.requestApplyInsets();
+    sessionId = prefs.getString("session", "");
+    if (!sessionId.isEmpty()) {
+      sessionLabel.setText("session · " + sessionId);
+      loadSessionSettings();
+    }
     selectTab(0);
+    if (!sessionId.isEmpty()) io.execute(this::loadHistory);
     tts = new TextToSpeech(this, status -> {
       if (status != TextToSpeech.SUCCESS) log("tts init failed: " + status);
+    });
+    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+      @Override public void onStart(String id) { setVoiceState(3); }
+      @Override public void onDone(String id) { setVoiceState(0); }
+      @Override public void onError(String id) { setVoiceState(0); }
+    });
+    speech = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+    speech.setRecognitionListener(new android.speech.RecognitionListener() {
+      @Override public void onReadyForSpeech(Bundle params) {}
+      @Override public void onBeginningOfSpeech() {}
+      @Override public void onRmsChanged(float rmsdB) {
+        lastRms = Math.max(0.05f, Math.min(1f, (rmsdB + 2f) / 12f));
+      }
+      @Override public void onBufferReceived(byte[] buffer) {}
+      @Override public void onEndOfSpeech() {}
+      @Override public void onError(int error) {
+        setVoiceState(0);
+        jarvisStatus.setText("didn't catch that (" + error + ")");
+      }
+      @Override public void onResults(Bundle results) {
+        java.util.ArrayList<String> heard =
+            results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+        if (heard == null || heard.isEmpty()) { setVoiceState(0); return; }
+        String text = heard.get(0);
+        jarvisStatus.setText("you: " + text);
+        setVoiceState(2);
+        capture();
+        io.execute(() -> sendMessage(text));
+      }
+      @Override public void onPartialResults(Bundle partial) {
+        java.util.ArrayList<String> h =
+            partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+        if (h != null && !h.isEmpty()) jarvisStatus.setText(h.get(0));
+      }
+      @Override public void onEvent(int eventType, Bundle params) {}
     });
   }
 
@@ -278,6 +433,36 @@ public class MainActivity extends Activity {
   protected void onDestroy() {
     if (tts != null) tts.shutdown();
     super.onDestroy();
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (drawer.getVisibility() == View.VISIBLE) {
+      closeDrawer();
+      return;
+    }
+    super.onBackPressed();
+  }
+
+  private void toggleDrawer() {
+    if (drawer.getVisibility() == View.VISIBLE) closeDrawer();
+    else openDrawer();
+  }
+
+  private void openDrawer() {
+    drawer.setVisibility(View.VISIBLE);
+    drawer.setTranslationX(drawer.getWidth() > 0 ? -drawer.getWidth() : -dp(280));
+    drawer.animate().translationX(0).setDuration(180).start();
+    scrimView.setVisibility(View.VISIBLE);
+    scrimView.setAlpha(0f);
+    scrimView.animate().alpha(1f).setDuration(180).start();
+  }
+
+  private void closeDrawer() {
+    drawer.animate().translationX(-(drawer.getWidth() > 0 ? drawer.getWidth() : dp(280))).setDuration(160)
+        .withEndAction(() -> drawer.setVisibility(View.GONE)).start();
+    scrimView.animate().alpha(0f).setDuration(160)
+        .withEndAction(() -> scrimView.setVisibility(View.GONE)).start();
   }
 
   // ---- layout helpers -------------------------------------------------------
@@ -339,11 +524,113 @@ public class MainActivity extends Activity {
     for (int i = 0; i < panels.length; i++) {
       boolean on = i == which;
       panels[i].setVisibility(on ? View.VISIBLE : View.GONE);
-      tabViews[i].setBackground(box(on ? PANEL2 : 0, on ? CYAN : 0, 10));
-      tabViews[i].setTextColor(on ? CYAN : MUTED);
+      navViews[i].setTextColor(on ? CYAN : MUTED);
+      navViews[i].setBackground(box(on ? 0xFF082F36 : 0, on ? CYAN : 0, 10));
     }
+    sectionTitle.setText(TAB_NAMES[which]);
     if (which == 2 && nativeCatalog.getText().length() == 0) loadCatalog();
   }
+
+  // ---- Jarvis: system recognizer in, TTS out ----
+
+  private void onVoiceTap() {
+    if (voiceState == 1) {
+      speech.stopListening();
+      setVoiceState(0);
+      return;
+    }
+    if (voiceState == 3) {
+      if (tts != null) tts.stop();
+      setVoiceState(0);
+      return;
+    }
+    if (voiceState == 2) return;  // thinking: disabled
+    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+      requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 7);
+      return;
+    }
+    startListening();
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+    super.onRequestPermissionsResult(code, perms, results);
+    if (code == 7 && results.length > 0
+        && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening();
+    else if (code == 7) jarvisStatus.setText("microphone permission is needed to listen");
+  }
+
+  private void startListening() {
+    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+    speech.startListening(intent);
+    setVoiceState(1);
+    jarvisStatus.setText("listening…");
+  }
+
+  private void setVoiceState(int state) {
+    voiceState = state;
+    runOnUiThread(() -> {
+      switch (state) {
+        case 1 -> {
+          orb.setText("Listening");
+          orb.setBackground(box(AMBER, 0, 999));
+          orb.setTextColor(DARK);
+          orb.setEnabled(true);
+          wave.setColor(AMBER);
+          anim.removeCallbacks(pulse);
+          anim.post(pulse);
+        }
+        case 2 -> {
+          orb.setText("Thinking");
+          orb.setBackground(box(PANEL2, LINE, 999));
+          orb.setTextColor(MUTED);
+          orb.setEnabled(false);
+          wave.setColor(MUTED);
+          anim.removeCallbacks(pulse);
+          wave.reset();
+        }
+        case 3 -> {
+          orb.setText("Speaking");
+          orb.setBackground(box(GREEN, 0, 999));
+          orb.setTextColor(DARK);
+          orb.setEnabled(true);
+          wave.setColor(GREEN);
+          anim.removeCallbacks(pulse);
+          anim.post(pulse);
+        }
+        default -> {
+          orb.setText("Speak");
+          orb.setBackground(box(CYAN, 0, 999));
+          orb.setTextColor(DARK);
+          orb.setEnabled(true);
+          wave.setColor(CYAN);
+          anim.removeCallbacks(pulse);
+          wave.reset();
+        }
+      }
+    });
+  }
+
+  private final Runnable pulse = new Runnable() {
+    private double t;
+
+    @Override
+    public void run() {
+      if (voiceState == 1) {
+        wave.push(lastRms);  // your voice drives the bars
+      } else if (voiceState == 3) {
+        t += 0.35;  // the assistant's speech: a lively synthetic wave
+        float level = (float) (0.35 + 0.3 * Math.abs(Math.sin(t)) + 0.2 * Math.abs(Math.sin(t * 2.7)));
+        wave.push(level);
+      } else {
+        return;
+      }
+      anim.postDelayed(this, 70);
+    }
+  };
 
   private void loadCatalog() {
     io.execute(() -> {
@@ -373,7 +660,8 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> nativeCatalog.setText(sb));
       } catch (Throwable t) {
         log("catalog: " + t);
-        runOnUiThread(() -> nativeCatalog.setText("native catalog unavailable: " + t));
+        String detail = NativeCore.loadError().isEmpty() ? t.toString() : NativeCore.loadError();
+        runOnUiThread(() -> nativeCatalog.setText("native core unavailable\n\n" + detail));
       }
     });
   }
@@ -399,13 +687,11 @@ public class MainActivity extends Activity {
     if (heard == null || heard.isEmpty()) return;
     String text = heard.get(0);
     jarvisStatus.setText("you: " + text);
-    setTab(1);  // make sure the session is configured/visible
     capture();
-    sendMessage(text);
-    setTab(3);
+    io.execute(() -> sendMessage(text));  // never network on the UI thread
   }
 
-  private void setTab(int which) { selectTab(which); }
+
 
   // ---- logging --------------------------------------------------------------
 
@@ -443,14 +729,31 @@ public class MainActivity extends Activity {
 
   // ---- server client --------------------------------------------------------
 
+  private void toggleVoice() {
+    speakReplies = !speakReplies;
+    updateVoiceToggle();
+    if (!speakReplies && tts != null) tts.stop();
+  }
+
+  private void updateVoiceToggle() {
+    if (voiceToggleView != null)
+      voiceToggleView.setText(speakReplies ? "\uD83D\uDD0A  Voice replies · on" : "\uD83D\uDD07  Voice replies · off");
+  }
+
   private void capture() {
+    getSharedPreferences("shaman", MODE_PRIVATE).edit()
+        .putString("url", reqUrl = base())
+        .putString("token", reqToken = tokenField.getText().toString().trim())
+        .apply();
     reqUrl = base();
     reqToken = tokenField.getText().toString().trim();
   }
 
   private void busy(Button b, boolean working) {
     b.setEnabled(!working);
-    status(working ? "connecting…" : "ready");
+    if (!working) return;
+    String host = reqUrl.isEmpty() ? base() : reqUrl;
+    status("connecting to " + host + "…");
   }
 
   private void status(String text) {
@@ -468,7 +771,8 @@ public class MainActivity extends Activity {
     HttpURLConnection c = (HttpURLConnection) new URL(url + path).openConnection();
     c.setRequestMethod(method);
     c.setConnectTimeout(5000);
-    c.setReadTimeout(120000);
+    // A streamed message can run long; everything else should fail fast.
+    c.setReadTimeout(path.contains("/message") ? 600000 : 20000);
     String token = reqUrl.isEmpty() ? tokenField.getText().toString().trim() : reqToken;
     if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
     if (!"GET".equals(method)) {
@@ -519,7 +823,7 @@ public class MainActivity extends Activity {
     } catch (Exception e) {
       log("error: " + e);
       show("error: " + e);
-      status("error: " + e.getMessage());
+      status("error: " + e.getMessage() + "  (" + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
     } finally {
       runOnUiThread(() -> listButton.setEnabled(true));
     }
@@ -527,10 +831,148 @@ public class MainActivity extends Activity {
 
   private void pick(String id, String title) {
     sessionId = id;
+    loadSessionSettings();
     sessionLabel.setText("session · " + (title.isEmpty() ? id : title));
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("session", id).apply();
     selectTab(0);
     capture();
-    io.execute(this::listSessions);
+    io.execute(this::loadHistory);
+  }
+
+  private void loadSessionSettings() {
+    android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
+    sessModel = prefs.getString("s_" + sessionId + "_model", "");
+    sessEffort = prefs.getString("s_" + sessionId + "_effort", "");
+    sessAgent = prefs.getString("s_" + sessionId + "_agent", "");
+    updateSessionSettings();
+  }
+
+  private void saveSessionSetting(String key, String value) {
+    if (sessionId.isEmpty()) return;
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("s_" + sessionId + "_" + key, value).apply();
+  }
+
+  private void updateSessionSettings() {
+    runOnUiThread(() -> {
+      if (sessionSettings == null) return;
+      sessionSettings.setText("model: " + (sessModel.isEmpty() ? "default" : sessModel)
+          + " · thinking: " + (sessEffort.isEmpty() ? "default" : sessEffort)
+          + " · agent: " + (sessAgent.isEmpty() ? "default" : sessAgent));
+    });
+  }
+
+  private void sessionSettingsDialog() {
+    if (sessionId.isEmpty()) {
+      status("pick or create a session first");
+      return;
+    }
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Session settings")
+        .setItems(new String[] {
+            "Model · " + (sessModel.isEmpty() ? "default" : sessModel),
+            "Thinking · " + (sessEffort.isEmpty() ? "default" : sessEffort),
+            "Agent · " + (sessAgent.isEmpty() ? "default" : sessAgent)}, (dialog, which) -> {
+          if (which == 0) chooseModel();
+          else if (which == 1) chooseEffort();
+          else chooseAgent();
+        })
+        .setNegativeButton("close", null)
+        .show();
+  }
+
+  private void chooseModel() {
+    capture();
+    io.execute(() -> {
+      try {
+        HttpURLConnection c = open("/models", "GET");
+        int code = c.getResponseCode();
+        String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+        if (code >= 400) { status("HTTP " + code); return; }
+        JSONArray arr = new JSONArray(body);
+        java.util.ArrayList<String> ids = new java.util.ArrayList<>();
+        ids.add("default");
+        for (int i = 0; i < arr.length(); i++) ids.add(arr.getJSONObject(i).optString("id"));
+        runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+            .setTitle("Model")
+            .setItems(ids.toArray(new String[0]), (d, which) -> {
+              sessModel = which == 0 ? "" : ids.get(which);
+              saveSessionSetting("model", sessModel);
+              updateSessionSettings();
+            }).show());
+      } catch (Exception e) {
+        status("models error: " + e.getMessage());
+      }
+    });
+  }
+
+  private void chooseEffort() {
+    String[] efforts = {"default", "low", "medium", "high", "off"};
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Thinking effort")
+        .setItems(efforts, (d, which) -> {
+          sessEffort = which == 0 ? "" : efforts[which];
+          saveSessionSetting("effort", sessEffort);
+          updateSessionSettings();
+        }).show();
+  }
+
+  private void chooseAgent() {
+    capture();
+    io.execute(() -> {
+      try {
+        HttpURLConnection c = open("/agents", "GET");
+        int code = c.getResponseCode();
+        String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+        if (code >= 400) { status("HTTP " + code); return; }
+        JSONArray arr = new JSONArray(body);
+        java.util.ArrayList<String> names = new java.util.ArrayList<>();
+        names.add("default");
+        for (int i = 0; i < arr.length(); i++) names.add(arr.getJSONObject(i).optString("name"));
+        runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
+            .setTitle("Agent")
+            .setItems(names.toArray(new String[0]), (d, which) -> {
+              sessAgent = which == 0 ? "" : names.get(which);
+              saveSessionSetting("agent", sessAgent);
+              updateSessionSettings();
+            }).show());
+      } catch (Exception e) {
+        status("agents error: " + e.getMessage());
+      }
+    });
+  }
+
+  private void loadHistory() {
+    if (sessionId.isEmpty()) return;
+    try {
+      HttpURLConnection c = open("/session/" + sessionId + "/message", "GET");
+      int code = c.getResponseCode();
+      String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+      if (code >= 400) { show("HTTP " + code + ": " + body); return; }
+      JSONArray arr = new JSONArray(body);
+      runOnUiThread(() -> {
+        output.setText("");
+        for (int i = 0; i < arr.length(); i++) {
+          JSONObject m = arr.optJSONObject(i);
+          if (m == null) continue;
+          String role = m.optString("role");
+          JSONArray parts = m.optJSONArray("parts");
+          for (int j = 0; parts != null && j < parts.length(); j++) {
+            JSONObject part = parts.optJSONObject(j);
+            String type = part.optString("type");
+            if ("text".equals(type)) {
+              String t = part.optString("text");
+              if ("user".equals(role)) append("\n› " + t + "\n", MUTED);
+              else append(t + "\n", FG);
+            } else if ("tool_call".equals(type)) {
+              append("» " + part.optString("name") + " " + part.optString("input") + "\n", MUTED);
+            }
+          }
+        }
+      });
+    } catch (Exception e) {
+      log("history: " + e);
+      status("history error: " + e.getMessage());
+    }
   }
 
   private void newSession() {
@@ -544,6 +986,8 @@ public class MainActivity extends Activity {
       if (code >= 400) { show("HTTP " + code + ": " + body); return; }
       String id = new JSONObject(body).optString("id");
       sessionId = id;
+      loadSessionSettings();
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("session", id).apply();
       runOnUiThread(() -> {
         sessionLabel.setText("session · " + id);
         selectTab(0);
@@ -553,13 +997,15 @@ public class MainActivity extends Activity {
     } catch (Exception e) {
       log("error: " + e);
       show("error: " + e);
-      status("error: " + e.getMessage());
+      status("error: " + e.getMessage() + "  (" + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
     } finally {
       runOnUiThread(() -> newButton.setEnabled(true));
     }
   }
 
   private void sendMessage(String text) {
+    if (text.isEmpty()) { setVoiceState(0); return; }
+    setVoiceState(2);
     try {
       if (sessionId.isEmpty()) {
         newSession();
@@ -567,6 +1013,9 @@ public class MainActivity extends Activity {
       }
       HttpURLConnection c = open("/session/" + sessionId + "/message", "POST");
       JSONObject req = new JSONObject().put("text", text);
+      if (!sessModel.isEmpty()) req.put("model", sessModel);
+      if (!sessEffort.isEmpty() && !"default".equals(sessEffort)) req.put("effort", sessEffort);
+      if (!sessAgent.isEmpty()) req.put("agent", sessAgent);
       try (OutputStream out = c.getOutputStream()) {
         out.write(req.toString().getBytes());
       }
@@ -590,9 +1039,10 @@ public class MainActivity extends Activity {
           else if ("done".equals(event)) {
             append("\n[done · $" + d.optDouble("cost", 0) + "]\n", GREEN);
             String spoken = reply.toString().trim();
+            if (!speakReplies || spoken.isEmpty()) setVoiceState(0);
             if (speakReplies && !spoken.isEmpty()) {
               runOnUiThread(() -> {
-                jarvisStatus.setText("shaman: " + spoken);
+                jarvisStatus.setText(assistantName + ": " + spoken);
                 if (tts != null) tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "turn");
               });
             }

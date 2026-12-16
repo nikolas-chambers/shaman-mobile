@@ -13,7 +13,7 @@ extern "C" const char* shaman_probe_version(void) { return shaman::kVersion; }
 extern "C" int shaman_probe_providers(void) { return int(shaman::provider::builtin().size()); }
 
 extern "C" const char* shaman_probe_catalog(void) {
-  static thread_local std::string out;
+  static std::string out;  // function-local static: no TLS (Android libc lacks emutls)
   shaman::Json list = shaman::Json::array();
   for (auto& p : shaman::provider::builtin()) {
     shaman::Json models = shaman::Json::array();

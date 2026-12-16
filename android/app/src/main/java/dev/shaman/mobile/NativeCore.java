@@ -2,8 +2,19 @@ package dev.shaman.mobile;
 
 /** Bridge to the native shaman C++ core (libshaman_jni.so). */
 public final class NativeCore {
+  private static String loadError = "";
+
   static {
-    System.loadLibrary("shaman_jni");
+    try {
+      System.loadLibrary("shaman_jni");
+    } catch (Throwable t) {
+      loadError = t.toString();
+    }
+  }
+
+  /** Empty when the native library loaded; the dlopen/UnsatisfiedLinkError text otherwise. */
+  public static String loadError() {
+    return loadError;
   }
 
   public static native String version();

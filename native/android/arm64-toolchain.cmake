@@ -23,7 +23,7 @@ set(CMAKE_C_COMPILER_TARGET aarch64-linux-android24)
 set(CMAKE_CXX_COMPILER_TARGET aarch64-linux-android24)
 set(CMAKE_SYSROOT "${NDK_SYSROOT}")
 
-set(_ndk_flags "-stdlib=libc++ -nostdinc++ -isystem ${NDK_SYSROOT}/usr/include/c++/v1 -fuse-ld=lld --rtlib=compiler-rt -resource-dir=${NDK_CLANG_RESOURCE_DIR}")
+set(_ndk_flags "-stdlib=libc++ -fno-emulated-tls -ftls-model=global-dynamic -nostdinc++ -isystem ${NDK_SYSROOT}/usr/include/c++/v1 -fuse-ld=lld --rtlib=compiler-rt -resource-dir=${NDK_CLANG_RESOURCE_DIR}")
 set(CMAKE_C_FLAGS_INIT "${_ndk_flags}")
 set(CMAKE_CXX_FLAGS_INIT "${_ndk_flags}")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-L${NDK_SYSROOT}/usr/lib/aarch64-linux-android -lunwind")
