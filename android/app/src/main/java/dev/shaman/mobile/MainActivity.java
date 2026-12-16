@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
   private String curatedJson = "";  // bundled model DB (assets/models.json)
   private View scrimView;
   private TextView[] navViews;
-  private LinearLayout[] panels;
+  private View[] panels;
   private TextView orb;
   private WaveView wave;
   private android.speech.SpeechRecognizer speech;
@@ -428,8 +428,10 @@ public class MainActivity extends Activity {
     settingsPanel.addView(reconnectToggleView, matchWrap(dp(4)));
     settingsPanel.addView(label("The server URL, token and last session are remembered between launches."), matchWrap(0));
 
-    panels = new LinearLayout[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel};
-    for (LinearLayout panel : panels)
+    ScrollView settingsScroll = new ScrollView(this);
+    settingsScroll.addView(settingsPanel);
+    panels = new View[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsScroll};
+    for (View panel : panels)
       panelHost.addView(panel, new FrameLayout.LayoutParams(
           FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     content.addView(panelHost, new LinearLayout.LayoutParams(
