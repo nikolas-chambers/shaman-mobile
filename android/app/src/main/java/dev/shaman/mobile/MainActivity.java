@@ -1227,10 +1227,16 @@ public class MainActivity extends Activity {
           });
           search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void afterTextChanged(android.text.Editable e) {
-              String q = e.toString().trim().toLowerCase();
+              // case-insensitive, token-based: every word or number must match, in any order
+              String[] tokens = e.toString().trim().toLowerCase().split("\\s+");
               shown.clear();
-              for (String mid : ids)
-                if (q.isEmpty() || mid.toLowerCase().contains(q)) shown.add(mid);
+              for (String mid : ids) {
+                String low = mid.toLowerCase();
+                boolean all = true;
+                for (String t : tokens)
+                  if (!t.isEmpty() && !low.contains(t)) { all = false; break; }
+                if (all) shown.add(mid);
+              }
               adapter.notifyDataSetChanged();
             }
             @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
