@@ -54,7 +54,8 @@ public class MainActivity extends Activity {
   private String personalityName = "Default", personalityPrompt = "";
   private double personaPitch = 1.0, personaRate = 1.0;
   private TextView personalityView;
-  private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView;
+  private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView, bubbleToggleView;
+  private boolean pendingBubble;
   private String customWake = "";
   private boolean wakeMode;
   private int listenMode;  // 0 = command, 1 = wake word
@@ -380,6 +381,14 @@ public class MainActivity extends Activity {
     wakePhraseView.setOnClickListener(v -> wakePhraseDialog());
     settingsPanel.addView(wakePhraseView, matchWrap(dp(4)));
     settingsPanel.addView(label("Wake word runs only while the app is open on the Assistant tab. Android blocks background microphone use, so it cannot run with the screen off."), matchWrap(dp(14)));
+    settingsPanel.addView(label("FLOATING BUBBLE"), matchWrap(dp(6)));
+    bubbleToggleView = new TextView(this);
+    bubbleToggleView.setTextColor(CYAN);
+    bubbleToggleView.setTextSize(15);
+    bubbleToggleView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    bubbleToggleView.setOnClickListener(v -> toggleBubble());
+    settingsPanel.addView(bubbleToggleView, matchWrap(dp(4)));
+    settingsPanel.addView(label("A draggable circle over other apps that listens for the wake phrase in the background (including with the screen off, unless your phone's battery manager stops it). Needs the \"display over other apps\" permission."), matchWrap(dp(14)));
     settingsPanel.addView(label("PERSONALITY"), matchWrap(dp(6)));
     personalityView = new TextView(this);
     personalityView.setTextColor(CYAN);
@@ -456,6 +465,8 @@ public class MainActivity extends Activity {
     }
     selectTab(0);
     updateWakeToggle();
+    updateBubbleToggle();
+    handleWakeIntent(getIntent());
     updatePersonalityView();
     if (!sessionId.isEmpty()) io.execute(this::loadHistory);
     tts = new TextToSpeech(this, status -> {
@@ -529,6 +540,16 @@ public class MainActivity extends Activity {
       setVoiceState(0);
     }
     super.onPause();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    if (pendingBubble && android.provider.Settings.canDrawOverlays(this)) {
+      pendingBubble = false;
+      setBubble(true);
+    }
+    updateBubbleToggle();
   }
 
   @Override
@@ -750,6 +771,42 @@ public class MainActivity extends Activity {
     wakePhraseView.setText("\"" + wakePhrase() + "\"  ·  tap to change");
   }
 
+  private void updateBubbleToggle() {
+    if (bubbleToggleView == null) return;
+    boolean on = getSharedPreferences("shaman", MODE_PRIVATE).getBoolean("bubble", false);
+    bubbleToggleView.setText(on ? "\u25C9  Floating bubble · on" : "\u25CB  Floating bubble · off");
+  }
+
+  private void toggleBubble() {
+    boolean want = !getSharedPreferences("shaman", MODE_PRIVATE).getBoolean("bubble", false);
+    if (want && !android.provider.Settings.canDrawOverlays(this)) {
+      pendingBubble = true;
+      startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+          android.net.Uri.parse("package:" + getPackageName())));
+      return;
+    }
+    setBubble(want);
+  }
+
+  private void setBubble(boolean on) {
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().putBoolean("bubble", on).apply();
+    Intent service = new Intent(this, OverlayService.class);
+    if (on) {
+      if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+          != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        pendingBubble = true;
+        requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, 7);
+        return;
+      }
+      if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(service);
+      else startService(service);
+    } else {
+      service.setAction("stop");
+      startService(service);
+    }
+    updateBubbleToggle();
+  }
+
   private void wakePhraseDialog() {
     EditText input = field("hey " + assistantName.toLowerCase());
     input.setText(wakePhrase());
@@ -795,6 +852,25 @@ public class MainActivity extends Activity {
     }
   }
 
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    handleWakeIntent(intent);
+  }
+
+  private void handleWakeIntent(Intent intent) {
+    if (intent == null) return;
+    String wake = intent.getStringExtra("wake_text");
+    if (wake == null) return;
+    intent.removeExtra("wake_text");
+    if (wake.isEmpty()) { selectTab(3); return; }
+    promptField.setText(wake);
+    capture();
+    if (!sessionId.isEmpty()) io.execute(() -> sendMessage(wake));
+    else selectTab(0);
+  }
+
   private void onVoiceTap() {
     if (voiceState == 1 || voiceState == 4) {
       speech.cancel();
@@ -821,7 +897,10 @@ public class MainActivity extends Activity {
     super.onRequestPermissionsResult(code, perms, results);
     boolean granted = code == 7 && results.length > 0
         && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
-    if (granted && pendingWakePermission) startWakeLoop();
+    if (granted && pendingBubble) {
+      pendingBubble = false;
+      setBubble(true);
+    } else if (granted && pendingWakePermission) startWakeLoop();
     else if (granted) startListening();
     else if (code == 7) jarvisStatus.setText("microphone permission is needed to listen");
     pendingWakePermission = false;
