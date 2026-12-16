@@ -4,9 +4,19 @@ The phone and tablet client for [shaman-cli](https://github.com/nikolas-chambers
 start, steer, approve and review coding sessions running on your own machine — or
 entirely on the phone — from Android and iPhone.
 
-Status: **pre-alpha / design phase.** The server contract (`shaman serve`, bearer
-token, SSE events, `shaman://connect` QR pairing) already exists in shaman-cli;
-the client and the reliability layer below are being built.
+Status: **pre-alpha, Android only.** The rest of this page is the plan; this is what works today.
+
+## Works today (Android)
+
+- Pair by scanning the `shaman serve --pair=app` QR code, or by typing the URL and token.
+- Sessions: stream replies, Send/Stop, permission and question prompts, per-session model,
+  effort, agent and personality.
+- A native model catalog (shaman's C++ core plus the curated model DB).
+- An alpha voice assistant: push-to-talk or wake word, spoken replies, and a floating bubble.
+- The token is encrypted with an Android Keystore key and excluded from backups.
+
+Not built yet: iOS, resume/replay after a dropped connection, push notifications, an offline
+queue, direct API-key chat, and running the agent on-device in Termux.
 
 ## Three modes
 
@@ -23,7 +33,7 @@ the client and the reliability layer below are being built.
    on the phone itself — the phone *is* the dev machine — and attach this app
    to it over localhost. No leader offers on-device agent coding like this.
 
-## How we 1-up the leaders
+## Goals: how we 1-up the leaders
 
 Research (2026): Claude and Codex phones are supervised remote controls for
 cloud sessions or a paired host over a vendor relay (transcripts stored
@@ -64,8 +74,8 @@ pair-links with documented notification/review gaps. Shaman's opening:
   shell later, alongside the existing `shaman web` and `shaman-desktop` WebView
   front ends. The responsive web UI served by `shaman serve` remains the
   universal fallback.
-- Credentials (pairing token, API keys) only in iOS Keychain / Android Keystore
-  via SecureStore, biometric-gated, excluded from backups.
+- Credentials (pairing token, API keys) only in iOS Keychain / Android Keystore,
+  excluded from backups (done on Android); biometric gating is planned.
 - Pairing: `shaman://connect?url=&token=&name=` QR from `shaman --pair=app` is a
   short-lived bootstrap secret — exchanged for a per-device credential,
   revocable from the CLI (`shaman serve` device list).
