@@ -47,6 +47,13 @@ pair-links with documented notification/review gaps. Shaman's opening:
   curated model DB, on the phone — route follow-ups to a cheap model in one tap.
 - **Offline-tolerant.** Queue prompts offline; replay on reconnect. Host online/
   asleep/unreachable is shown honestly instead of discovered after a missed push.
+- **Jarvis mode (alpha tab).** Voice-first, Iron-Man-style operation: push-to-talk
+  (wake word opt-in) to speak tasks hands-free, spoken reviews ("214 passed, 1
+  failed — auth token race"), voice approvals with readback confirmation
+  (destructive actions always require biometric/PIN confirm, never voice alone),
+  proactive briefings ("CI broke on main — want me to fix it?"), lock-screen and
+  earbud controls. Leaders offer voice *chat/calls*; nobody offers the full
+  hands-free supervision loop. Experimental by design, labelled alpha in-app.
 
 ## Architecture
 
