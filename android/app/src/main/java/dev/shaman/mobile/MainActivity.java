@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
   private boolean muted;
   private final StringBuilder assistantEchoText = new StringBuilder();
   private volatile String sessionId = "";
+  private volatile boolean sending;
   private View scrimView;
   private TextView[] navViews;
   private LinearLayout[] panels;
@@ -899,6 +900,7 @@ public class MainActivity extends Activity {
     speech.cancel();
     String rest = afterWake(heard);
     if (!rest.isEmpty()) {
+      if (sending) { jarvisStatus.setText("still replying · say it after the reply"); return; }
       jarvisStatus.setText("you: " + rest);
       echo(userEcho, rest, MUTED, 2500);
       setVoiceState(2);
@@ -1217,6 +1219,10 @@ public class MainActivity extends Activity {
       HttpURLConnection c = open("/session", "GET");
       int code = c.getResponseCode();
       String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+      if (code == 404) {
+        forgetSession("that session no longer exists on the server");
+        return;
+      }
       if (code >= 400) { show("HTTP " + code + ": " + body); return; }
       JSONArray arr = new JSONArray(body);
       runOnUiThread(() -> {
@@ -1475,12 +1481,42 @@ public class MainActivity extends Activity {
     });
   }
 
+  private void abortSession() {
+    if (sessionId.isEmpty()) return;
+    try {
+      HttpURLConnection c = open("/session/" + sessionId + "/abort", "POST");
+      try (OutputStream out = c.getOutputStream()) {
+        out.write("{}".getBytes());
+      }
+      int code = c.getResponseCode();
+      append("[stop] HTTP " + code + "\n", MUTED);
+    } catch (Exception e) {
+      status("stop error: " + e.getMessage());
+    }
+  }
+
+  private void forgetSession(String why) {
+    sessionId = "";
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().remove("session").apply();
+    runOnUiThread(() -> {
+      sessionLabel.setText("no session · open the menu to pick one");
+      sessionSettings.setText("model: default · thinking: default · agent: default");
+      output.setText("");
+      append(why + "\n", AMBER);
+    });
+    status(why);
+  }
+
   private void loadHistory() {
     if (sessionId.isEmpty()) return;
     try {
       HttpURLConnection c = open("/session/" + sessionId + "/message", "GET");
       int code = c.getResponseCode();
       String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+      if (code == 404) {
+        forgetSession("that session no longer exists on the server");
+        return;
+      }
       if (code >= 400) { show("HTTP " + code + ": " + body); return; }
       JSONArray arr = new JSONArray(body);
       runOnUiThread(() -> {
@@ -1541,6 +1577,9 @@ public class MainActivity extends Activity {
 
   private void sendMessage(String text) {
     if (text.isEmpty()) { setVoiceState(0); return; }
+    if (sending && !text.isEmpty()) {
+      // already streaming a reply; the server would answer 409
+    }
     String style = sessPersonalityPrompt.isEmpty() ? personalityPrompt : sessPersonalityPrompt;
     String styled = style.isEmpty() ? text : "Style guidance for your reply: " + style + "\n\n" + text;
     setVoiceState(2);
@@ -1558,6 +1597,14 @@ public class MainActivity extends Activity {
         out.write(req.toString().getBytes());
       }
       int code = c.getResponseCode();
+      if (code == 404) {
+        forgetSession("that session no longer exists on the server");
+        return;
+      }
+      if (code == 409) {
+        show("This session is still working on the previous reply.\nTap Stop to abort it, or wait for it to finish.\n");
+        return;
+      }
       if (code >= 400) { show("HTTP " + code + ": " + readAll(c.getErrorStream())); return; }
       append("\n› " + text + "\n", MUTED);
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
@@ -1610,7 +1657,8 @@ public class MainActivity extends Activity {
       log("error: " + e);
       show("error: " + e);
     } finally {
-      runOnUiThread(() -> sendButton.setEnabled(true));
+      sending = false;
+      runOnUiThread(() -> sendButton.setText("Send"));
       if (voiceState == 2) setVoiceState(0);
     }
   }
