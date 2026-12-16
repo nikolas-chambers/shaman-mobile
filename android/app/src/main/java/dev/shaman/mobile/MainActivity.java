@@ -659,6 +659,13 @@ public class MainActivity extends Activity {
 
   // ---- Jarvis: system recognizer in, TTS out ----
 
+  private static String money(double usd) {
+    if (usd <= 0) return "$0.00";
+    if (usd < 0.01) return String.format(java.util.Locale.US, "$%.6f", usd);
+    if (usd < 1) return String.format(java.util.Locale.US, "$%.4f", usd);
+    return String.format(java.util.Locale.US, "$%.2f", usd);
+  }
+
   private TextView echoView() {
     TextView t = new TextView(this);
     t.setTextColor(MUTED);
@@ -1484,7 +1491,8 @@ public class MainActivity extends Activity {
           else if ("permission".equals(event)) append("\n[permission] " + d.optString("title") + "\n", AMBER);
           else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
           else if ("done".equals(event)) {
-            append("\n[done · $" + d.optDouble("cost", 0) + "]\n", GREEN);
+            append("\n[done · " + money(d.optDouble("cost", 0)) + " · "
+                + d.optLong("input_tokens", 0) + " in / " + d.optLong("output_tokens", 0) + " out]\n", GREEN);
             String spoken = reply.toString().trim();
             boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
             echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
