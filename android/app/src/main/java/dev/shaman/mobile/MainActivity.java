@@ -594,6 +594,10 @@ public class MainActivity extends Activity {
     e.setTextSize(14.5f);
     e.setBackground(box(PANEL, LINE, 10));
     e.setPadding(dp(12), dp(8), dp(12), dp(8));
+    if (android.os.Build.VERSION.SDK_INT >= 26) {
+      // keep Samsung Pass / Google autofill from offering to save server URLs and tokens
+      e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+    }
     return e;
   }
 
