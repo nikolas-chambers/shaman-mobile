@@ -505,12 +505,11 @@ public class MainActivity extends Activity {
       @Override public void onBufferReceived(byte[] buffer) {}
       @Override public void onEndOfSpeech() {}
       @Override public void onError(int error) {
-        boolean wake = listenMode == 1;
-        setVoiceState(0);
-        if (wake && wakeMode) {
-          anim.postDelayed(MainActivity.this::startWakeLoop, 600);  // restart the wake loop
+        if (listenMode == 1 && wakeMode) {
+          anim.postDelayed(MainActivity.this::listenForWake, 1200);  // stay armed, stay muted
           return;
         }
+        setVoiceState(0);
         jarvisStatus.setText("didn't catch that (" + error + ")");
       }
       @Override public void onResults(Bundle results) {
@@ -520,7 +519,7 @@ public class MainActivity extends Activity {
         String text = heard.get(0);
         if (listenMode == 1) {
           if (hasWake(text)) wakeContinuation(text);
-          else { setVoiceState(0); if (wakeMode) anim.postDelayed(MainActivity.this::startWakeLoop, 300); }
+          else if (wakeMode) anim.postDelayed(MainActivity.this::listenForWake, 500);
           return;
         }
         jarvisStatus.setText("you: " + text);
@@ -882,13 +881,18 @@ public class MainActivity extends Activity {
     if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
         != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
     listenMode = 1;
+    muteListening(true);
+    setVoiceState(4);
+    jarvisStatus.setText("listening for wake words: \"" + wakePhrase() + "\"");
+    listenForWake();
+  }
+
+  private void listenForWake() {
+    if (!wakeMode || listenMode != 1 || voiceState != 4) return;
     Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
     speech.startListening(intent);
-    jarvisStatus.setText("listening for wake words: \"" + wakePhrase() + "\"");
-    muteListening(true);
-    setVoiceState(4);
   }
 
   private void wakeContinuation(String heard) {
