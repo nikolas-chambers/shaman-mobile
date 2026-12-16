@@ -165,7 +165,21 @@ public class MainActivity extends Activity {
       nativeView.setTextColor(RED);
       log("native core unavailable: " + t);
     }
-    header.addView(nativeView);
+    assistantPill = new TextView(this);
+    assistantPill.setTextSize(11);
+    assistantPill.setGravity(Gravity.CENTER);
+    assistantPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+    assistantPill.setBackground(box(0xFF082F36, CYAN, 999));
+    assistantPill.setTextColor(CYAN);
+    LinearLayout rightColumn = new LinearLayout(this);
+    rightColumn.setOrientation(LinearLayout.VERTICAL);
+    rightColumn.setGravity(Gravity.END);
+    rightColumn.addView(nativeView);
+    LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    pillLp.topMargin = dp(4);
+    rightColumn.addView(assistantPill, pillLp);
+    header.addView(rightColumn);
     content.addView(header, matchWrap(dp(10)));
 
     FrameLayout panelHost = new FrameLayout(this);
@@ -292,18 +306,6 @@ public class MainActivity extends Activity {
     // ---- Assistant panel (alpha): speak a task, watch the waves, hear the answer ----
     jarvisPanel = new LinearLayout(this);
     jarvisPanel.setOrientation(LinearLayout.VERTICAL);
-    LinearLayout pillRow = new LinearLayout(this);
-    pillRow.setGravity(Gravity.CENTER_HORIZONTAL);
-    assistantPill = new TextView(this);
-    assistantPill.setText(assistantName.toUpperCase() + " · ALPHA");
-    assistantPill.setTextColor(CYAN);
-    assistantPill.setTextSize(11);
-    assistantPill.setGravity(Gravity.CENTER);
-    assistantPill.setBackground(box(0xFF082F36, CYAN, 999));
-    assistantPill.setPadding(dp(10), dp(4), dp(10), dp(4));
-    pillRow.addView(assistantPill);
-    jarvisPanel.addView(pillRow, matchWrap(dp(10)));
-
     FrameLayout stage = new FrameLayout(this);
     LinearLayout stageColumn = new LinearLayout(this);
     stageColumn.setOrientation(LinearLayout.VERTICAL);
@@ -521,6 +523,7 @@ public class MainActivity extends Activity {
       loadSessionSettings();
     }
     selectTab(0);
+    updateAssistantPill();
     updateWakeToggle();
     updateBubbleToggle();
     updateReconnectToggle();
