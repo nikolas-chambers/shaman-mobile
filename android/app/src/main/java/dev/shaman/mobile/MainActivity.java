@@ -870,12 +870,22 @@ public class MainActivity extends Activity {
         .show();
   }
 
+  private static final int[] BEEP_STREAMS = {
+      android.media.AudioManager.STREAM_MUSIC,
+      android.media.AudioManager.STREAM_SYSTEM,
+      android.media.AudioManager.STREAM_NOTIFICATION};
+
   private void muteListening(boolean on) {
     if (audio == null) audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
     if (audio == null || on == muted) return;
-    // the recognizer beeps on every restart; mute media while the wake loop listens
-    audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
-        on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+    // the recognizer beeps on every restart; mute the streams it uses while armed
+    for (int stream : BEEP_STREAMS) {
+      try {
+        audio.adjustStreamVolume(stream,
+            on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+      } catch (Exception ignored) {
+      }
+    }
     muted = on;
   }
 

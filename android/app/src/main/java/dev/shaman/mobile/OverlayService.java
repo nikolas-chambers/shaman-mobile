@@ -187,7 +187,7 @@ public class OverlayService extends Service {
       @Override public void onError(int error) {
         if (!active) return;
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        h.postDelayed(OverlayService.this::listen, 1200);
+        h.postDelayed(OverlayService.this::listen, 2000);
       }
 
       @Override public void onPartialResults(android.os.Bundle partial) {
@@ -220,10 +220,21 @@ public class OverlayService extends Service {
     return true;
   }
 
+  private static final int[] BEEP_STREAMS = {
+      android.media.AudioManager.STREAM_MUSIC,
+      android.media.AudioManager.STREAM_SYSTEM,
+      android.media.AudioManager.STREAM_NOTIFICATION};
+
   private void mute(boolean on) {
     if (audio == null || on == muted) return;
-    audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
-        on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+    for (int stream : BEEP_STREAMS) {
+      try {
+        audio.adjustStreamVolume(stream,
+            on ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+      } catch (Exception ignored) {
+        // some devices lock certain streams
+      }
+    }
     muted = on;
   }
 
