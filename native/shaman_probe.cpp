@@ -32,8 +32,7 @@ extern "C" const char* shaman_probe_catalog(void) {
   return out.c_str();
 }
 
-extern "C" const char* shaman_probe_catalog_merged(const char* curated_json) {
-  static std::string out;
+static std::vector<shaman::provider::ProviderInfo> merged_providers(const char* curated_json) {
   auto list = shaman::provider::builtin();
   if (curated_json && *curated_json) {
     try {
@@ -63,8 +62,13 @@ extern "C" const char* shaman_probe_catalog_merged(const char* curated_json) {
       // a malformed DB is ignored; the built-in catalog still renders
     }
   }
+  return list;
+}
+
+extern "C" const char* shaman_probe_catalog_merged(const char* curated_json) {
+  static std::string out;
   shaman::Json providers = shaman::Json::array();
-  for (auto& p : list) {
+  for (auto& p : merged_providers(curated_json)) {
     shaman::Json models = shaman::Json::array();
     for (auto& m : p.models)
       models.push_back({{"id", m.id}, {"name", m.name}, {"context", m.context}, {"output", m.output},
@@ -73,6 +77,12 @@ extern "C" const char* shaman_probe_catalog_merged(const char* curated_json) {
   }
   out = providers.dump();
   return out.c_str();
+}
+
+extern "C" int shaman_probe_models_merged(const char* curated_json) {
+  int n = 0;
+  for (auto& p : merged_providers(curated_json)) n += int(p.models.size());
+  return n;
 }
 
 extern "C" int shaman_probe_models(void) {

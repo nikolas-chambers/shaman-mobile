@@ -23,3 +23,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_dev_shaman_mobile_NativeCore_catalog(J
   if (json) env->ReleaseStringUTFChars(curated, json);
   return env->NewStringUTF(out.c_str());
 }
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_shaman_mobile_NativeCore_mergedModels(JNIEnv* env, jclass, jstring curated) {
+  const char* json = curated ? env->GetStringUTFChars(curated, nullptr) : nullptr;
+  int n = shaman_probe_models_merged(json);
+  if (json) env->ReleaseStringUTFChars(curated, json);
+  return jint(n);
+}

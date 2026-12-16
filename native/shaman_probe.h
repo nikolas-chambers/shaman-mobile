@@ -13,6 +13,7 @@ int shaman_probe_models(void);
 const char* shaman_probe_catalog(void);
 // Same catalog, with a curated JSON model DB (Models.dev shape) merged over it.
 const char* shaman_probe_catalog_merged(const char* curated_json);
+int shaman_probe_models_merged(const char* curated_json);
 
 #ifdef __cplusplus
 }

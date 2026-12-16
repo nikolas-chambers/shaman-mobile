@@ -26,5 +26,8 @@ public final class NativeCore {
   /** JSON array of builtin providers and their models, with the bundled curated DB merged in. */
   public static native String catalog(String curatedJson);
 
+  /** Model count with the curated DB merged in. */
+  public static native int mergedModels(String curatedJson);
+
   private NativeCore() {}
 }

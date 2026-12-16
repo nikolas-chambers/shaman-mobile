@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
   private volatile String sessionId = "";
   private volatile int streams;  // open reply streams in this app
   private volatile boolean busyElsewhere;  // the server says the session is busy
+  private String curatedJson = "";  // bundled model DB (assets/models.json)
   private View scrimView;
   private TextView[] navViews;
   private LinearLayout[] panels;
@@ -149,6 +150,7 @@ public class MainActivity extends Activity {
     sectionTitle.setTextSize(18);
     sectionTitle.setTypeface(Typeface.DEFAULT_BOLD);
     header.addView(sectionTitle, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    curatedJson = loadCuratedDb();
     nativeView = new TextView(this);
     nativeView.setTextSize(11);
     nativeView.setGravity(Gravity.CENTER);
@@ -156,7 +158,7 @@ public class MainActivity extends Activity {
     nativeView.setBackground(box(0xFF082F36, CYAN, 999));
     try {
       nativeView.setText("core " + NativeCore.version() + " · " + NativeCore.builtinProviders() + "p · "
-          + NativeCore.builtinModels() + "m");
+          + NativeCore.mergedModels(curatedJson) + "m");
       nativeView.setTextColor(CYAN);
     } catch (Throwable t) {
       nativeView.setText("core unavailable");
@@ -1070,13 +1072,7 @@ public class MainActivity extends Activity {
   private void loadCatalog() {
     io.execute(() -> {
       try {
-        String curated = "";
-        try (java.io.InputStream in = getAssets().open("models.json")) {
-          curated = readAll(in);
-        } catch (Exception e) {
-          log("no bundled model DB: " + e);
-        }
-        String json = NativeCore.catalog(curated);
+        String json = NativeCore.catalog(curatedJson);
         org.json.JSONArray providers = new org.json.JSONArray(json);
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int models = 0;
@@ -1232,6 +1228,15 @@ public class MainActivity extends Activity {
       c.setRequestProperty("Content-Type", "application/json");
     }
     return c;
+  }
+
+  private String loadCuratedDb() {
+    try (java.io.InputStream in = getAssets().open("models.json")) {
+      return readAll(in);
+    } catch (Exception e) {
+      log("no bundled model DB: " + e);
+      return "";
+    }
   }
 
   private static String readAll(InputStream in) throws Exception {
