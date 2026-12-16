@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
       if (tts != null) tts.speak("Shaman here. Voice is working.", TextToSpeech.QUEUE_FLUSH, null, "test");
     });
     settingsPanel.addView(testVoice, matchWrap(dp(14)));
-    settingsPanel.addView(label("WAKE WORD"), matchWrap(dp(6)));
+    settingsPanel.addView(label("WAKE WORDS"), matchWrap(dp(6)));
     wakeToggleView = new TextView(this);
     wakeToggleView.setTextColor(CYAN);
     wakeToggleView.setTextSize(15);
@@ -379,14 +379,15 @@ public class MainActivity extends Activity {
         setVoiceState(0);
       }
     });
-    settingsPanel.addView(wakeToggleView, matchWrap(dp(4)));
+    settingsPanel.addView(wakeToggleView, matchWrap(dp(2)));
+    settingsPanel.addView(label("(this is a continuous live mic listening for your wake words)"), matchWrap(dp(4)));
     wakePhraseView = new TextView(this);
     wakePhraseView.setTextColor(CYAN);
     wakePhraseView.setTextSize(15);
     wakePhraseView.setPadding(dp(2), dp(8), dp(2), dp(8));
     wakePhraseView.setOnClickListener(v -> wakePhraseDialog());
     settingsPanel.addView(wakePhraseView, matchWrap(dp(4)));
-    settingsPanel.addView(label("Wake word runs only while the app is open on the Assistant tab. Android blocks background microphone use, so it cannot run with the screen off."), matchWrap(dp(14)));
+    settingsPanel.addView(label("Wake words run only while the app is open on the Assistant tab. Android blocks background microphone use, so they cannot run with the screen off."), matchWrap(dp(14)));
     settingsPanel.addView(label("FLOATING BUBBLE"), matchWrap(dp(6)));
     bubbleToggleView = new TextView(this);
     bubbleToggleView.setTextColor(CYAN);
@@ -394,7 +395,7 @@ public class MainActivity extends Activity {
     bubbleToggleView.setPadding(dp(2), dp(10), dp(2), dp(10));
     bubbleToggleView.setOnClickListener(v -> toggleBubble());
     settingsPanel.addView(bubbleToggleView, matchWrap(dp(4)));
-    settingsPanel.addView(label("A draggable circle over other apps that listens for the wake phrase in the background (including with the screen off, unless your phone's battery manager stops it). Needs the \"display over other apps\" permission."), matchWrap(dp(14)));
+    settingsPanel.addView(label("A draggable circle over other apps that listens for your wake words in the background (including with the screen off, unless your phone's battery manager stops it). Needs the \"display over other apps\" permission."), matchWrap(dp(14)));
     settingsPanel.addView(label("PERSONALITY"), matchWrap(dp(6)));
     personalityView = new TextView(this);
     personalityView.setTextColor(CYAN);
@@ -792,7 +793,7 @@ public class MainActivity extends Activity {
 
   private void updateWakeToggle() {
     if (wakeToggleView == null) return;
-    wakeToggleView.setText(wakeMode ? "\u25C9  Wake word · on" : "\u25CB  Wake word · off");
+    wakeToggleView.setText(wakeMode ? "\u25C9  Wake words · on" : "\u25CB  Wake words · off");
     wakePhraseView.setText("\"" + wakePhrase() + "\"  ·  tap to change");
   }
 
@@ -854,7 +855,7 @@ public class MainActivity extends Activity {
     EditText input = field("hey " + assistantName.toLowerCase());
     input.setText(wakePhrase());
     new android.app.AlertDialog.Builder(this)
-        .setTitle("Wake phrase")
+        .setTitle("Wake words")
         .setView(input)
         .setPositiveButton("save", (d, w) -> {
           String phrase = input.getText().toString().trim().toLowerCase();
@@ -885,7 +886,7 @@ public class MainActivity extends Activity {
     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
     speech.startListening(intent);
-    jarvisStatus.setText("listening for \"" + wakePhrase() + "\"");
+    jarvisStatus.setText("listening for wake words: \"" + wakePhrase() + "\"");
     muteListening(true);
     setVoiceState(4);
   }
