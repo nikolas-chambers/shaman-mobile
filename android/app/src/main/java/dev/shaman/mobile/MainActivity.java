@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
   private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(3);  // a stream must not block later calls
   private EditText urlField, tokenField, promptField;
   private TextView output, sessionLabel, sessionSettings, nativeView, nativeCatalog, jarvisStatus, sectionTitle, connectStatus, assistantPill;
-  private LinearLayout sessionsBox, sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel, drawer;
+  private LinearLayout sessionsBox, sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel, aboutPanel, drawer;
   private ScrollView transcriptScroll;
   private Button listButton, newButton, sendButton;
   private String reqUrl = "", reqToken = "";
@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
     {"Formal", "Emissary", "Be precise and formal. No slang, no emoji.", "0.9", "0.95"},
     {"Custom", "", "", "1.0", "1.0"},
   };
-  private static final String[] TAB_NAMES = {"Session", "Connect", "Native", "Assistant", "Settings"};
+  private static final String[] TAB_NAMES = {"Session", "Connect", "Native", "Assistant", "Settings", "About"};
 
   private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density); }
 
@@ -430,7 +430,34 @@ public class MainActivity extends Activity {
 
     ScrollView settingsScroll = new ScrollView(this);
     settingsScroll.addView(settingsPanel);
-    panels = new View[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsScroll};
+
+    // ---- About panel: donate (stub) first, then about, credits and licenses ----
+    aboutPanel = new LinearLayout(this);
+    aboutPanel.setOrientation(LinearLayout.VERTICAL);
+    aboutPanel.addView(label("DONATE"), matchWrap(dp(6)));
+    aboutPanel.addView(label("If shaman saved you time, you can chip in toward dog food, gas and more building hours."), matchWrap(dp(8)));
+    Button donate = button("Donate · coming soon", false);
+    donate.setEnabled(false);
+    aboutPanel.addView(donate, matchWrap(dp(4)));
+    aboutPanel.addView(label("Venmo · Cash App · PayPal: NikAndRigatoni"), matchWrap(dp(16)));
+
+    aboutPanel.addView(label("ABOUT"), matchWrap(dp(6)));
+    aboutPanel.addView(label("shaman mobile 0.1.0 · MIT licensed\nA phone and tablet client for shaman-cli, built on the same C++ core."), matchWrap(dp(8)));
+    aboutPanel.addView(label("Made by Nikolas Chambers\nnikolas-chambers@users.noreply.github.com\ngithub.com/nikolas-chambers/shaman-mobile"), matchWrap(dp(16)));
+
+    aboutPanel.addView(label("LICENSES"), matchWrap(dp(6)));
+    aboutPanel.addView(label(
+        "shaman: MIT License, © 2026 Nikolas Chambers.\n\n"
+        + "Bundled and linked:\n"
+        + "· nlohmann/json · MIT\n"
+        + "· libcurl · curl license\n"
+        + "· OpenSSL · Apache-2.0\n"
+        + "· libc++ (LLVM) · Apache-2.0 with LLVM exception\n"
+        + "· QR code generator by Project Nayuki · MIT\n\n"
+        + "Model names and metadata belong to their providers."), matchWrap(0));
+    ScrollView aboutScroll = new ScrollView(this);
+    aboutScroll.addView(aboutPanel);
+    panels = new View[] {sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsScroll, aboutScroll};
     for (View panel : panels)
       panelHost.addView(panel, new FrameLayout.LayoutParams(
           FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -479,7 +506,6 @@ public class MainActivity extends Activity {
     }
     drawer.addView(new TextView(this), new LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-    drawer.addView(label("shaman-cli · MIT · v0.1"), matchWrap(0));
 
     FrameLayout.LayoutParams drawerLp = new FrameLayout.LayoutParams(
         dp(280), FrameLayout.LayoutParams.MATCH_PARENT);
