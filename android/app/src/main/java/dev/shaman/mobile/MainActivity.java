@@ -52,7 +52,8 @@ public class MainActivity extends Activity {
   private String sessModel = "", sessEffort = "", sessAgent = "";
   private String personalityName = "Default", personalityPrompt = "";
   private TextView personalityView;
-  private TextView userEcho, assistantEcho, wakeToggleView;
+  private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView;
+  private String customWake = "";
   private boolean wakeMode;
   private int listenMode;  // 0 = command, 1 = wake word
   private final StringBuilder assistantEchoText = new StringBuilder();
@@ -212,6 +213,7 @@ public class MainActivity extends Activity {
     android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
     assistantName = prefs.getString("assistant_name", assistantName);
     wakeMode = prefs.getBoolean("wake_word", false);
+    customWake = prefs.getString("wake_phrase", "");
     personalityName = prefs.getString("personality", personalityName);
     personalityPrompt = prefs.getString("personality_prompt", personalityPrompt);
     if (prefs.contains("url")) urlField.setText(prefs.getString("url", ""));
@@ -358,7 +360,13 @@ public class MainActivity extends Activity {
       }
     });
     settingsPanel.addView(wakeToggleView, matchWrap(dp(4)));
-    settingsPanel.addView(label("Listens for \"hey assistant\" while the app is open on the Assistant tab. Android blocks background microphone use, so it cannot run with the screen off."), matchWrap(dp(14)));
+    wakePhraseView = new TextView(this);
+    wakePhraseView.setTextColor(CYAN);
+    wakePhraseView.setTextSize(15);
+    wakePhraseView.setPadding(dp(2), dp(8), dp(2), dp(8));
+    wakePhraseView.setOnClickListener(v -> wakePhraseDialog());
+    settingsPanel.addView(wakePhraseView, matchWrap(dp(4)));
+    settingsPanel.addView(label("Wake word runs only while the app is open on the Assistant tab. Android blocks background microphone use, so it cannot run with the screen off."), matchWrap(dp(14)));
     settingsPanel.addView(label("PERSONALITY"), matchWrap(dp(6)));
     personalityView = new TextView(this);
     personalityView.setTextColor(CYAN);
@@ -643,19 +651,15 @@ public class MainActivity extends Activity {
     });
   }
 
-  private String wakePhrase() { return "hey " + assistantName.toLowerCase(); }
+  private String wakePhrase() { return customWake.isEmpty() ? "hey " + assistantName.toLowerCase() : customWake; }
 
   private boolean hasWake(String text) {
-    String t = text.toLowerCase();
-    return t.contains(wakePhrase()) || t.contains("hey jarvis") || t.contains("ok " + assistantName.toLowerCase());
+    return text.toLowerCase().contains(wakePhrase());
   }
 
   private String afterWake(String text) {
-    for (String phrase : new String[] {wakePhrase(), "hey jarvis", "ok " + assistantName.toLowerCase()}) {
-      int i = text.toLowerCase().indexOf(phrase);
-      if (i >= 0) return text.substring(i + phrase.length()).trim().replaceAll("^[,.]?\\s*", "");
-    }
-    return "";
+    int i = text.toLowerCase().indexOf(wakePhrase());
+    return i < 0 ? "" : text.substring(i + wakePhrase().length()).trim().replaceAll("^[,.]?\\s*", "");
   }
 
   private void updatePersonalityView() {
@@ -708,8 +712,24 @@ public class MainActivity extends Activity {
 
   private void updateWakeToggle() {
     if (wakeToggleView == null) return;
-    wakeToggleView.setText(wakeMode ? "\u25C9  Wake word · on  (\"" + wakePhrase() + "\")"
-                                    : "\u25CB  Wake word · off");
+    wakeToggleView.setText(wakeMode ? "\u25C9  Wake word · on" : "\u25CB  Wake word · off");
+    wakePhraseView.setText("\"" + wakePhrase() + "\"  ·  tap to change");
+  }
+
+  private void wakePhraseDialog() {
+    EditText input = field("hey " + assistantName.toLowerCase());
+    input.setText(wakePhrase());
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Wake phrase")
+        .setView(input)
+        .setPositiveButton("save", (d, w) -> {
+          String phrase = input.getText().toString().trim().toLowerCase();
+          customWake = phrase.isEmpty() || phrase.equals("hey " + assistantName.toLowerCase()) ? "" : phrase;
+          getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("wake_phrase", customWake).apply();
+          updateWakeToggle();
+        })
+        .setNegativeButton("cancel", null)
+        .show();
   }
 
   private void startWakeLoop() {
