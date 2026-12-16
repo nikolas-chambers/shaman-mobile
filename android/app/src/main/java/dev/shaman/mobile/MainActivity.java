@@ -205,6 +205,11 @@ public class MainActivity extends Activity {
     sessionPanel.addView(promptField, matchWrap(dp(8)));
     Button send = button("Send", true);
     sendButton = send;
+    send.setOnLongClickListener(v -> {
+      capture();
+      io.execute(this::abortSession);
+      return true;
+    });
     send.setOnClickListener(v -> {
       String text = promptField.getText().toString().trim();
       if (text.isEmpty()) return;
@@ -1201,7 +1206,10 @@ public class MainActivity extends Activity {
   }
 
   private void status(String text) {
-    runOnUiThread(() -> connectStatus.setText(text));
+    runOnUiThread(() -> {
+      if (connectStatus != null) connectStatus.setText(text);
+      android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show();
+    });
   }
 
   private String base() {
@@ -1510,11 +1518,13 @@ public class MainActivity extends Activity {
         out.write("{}".getBytes());
       }
       int code = c.getResponseCode();
-      busyElsewhere = false;
       append("[stop] HTTP " + code + "\n", MUTED);
-      runOnUiThread(() -> sendButton.setText("Send"));
     } catch (Exception e) {
       status("stop error: " + e.getMessage());
+    } finally {
+      busyElsewhere = false;
+      streams = 0;
+      runOnUiThread(() -> sendButton.setText("Send"));
     }
   }
 
@@ -1629,6 +1639,7 @@ public class MainActivity extends Activity {
         forgetSession("that session no longer exists on the server");
         return;
       }
+      if (code == 401) { show("The server rejected the token. Update it on the Connect tab.\n"); return; }
       if (code >= 400) { show("HTTP " + code + ": " + readAll(c.getErrorStream())); return; }
       counted = true;
       streams++;
