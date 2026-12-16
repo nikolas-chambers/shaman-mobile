@@ -1,0 +1,14 @@
+node_modules/
+.expo/
+dist/
+*.log
+.env
+.env.*
+!.env.example
+# signing material — never commit
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.pem
+google-services.json
