@@ -49,8 +49,10 @@ public class MainActivity extends Activity {
   private Button listButton, newButton, sendButton;
   private String reqUrl = "", reqToken = "";
   private String assistantName = "Assistant";
-  private String sessModel = "", sessEffort = "", sessAgent = "";
+  private String sessModel = "", sessEffort = "", sessAgent = "", sessPersonality = "", sessPersonalityPrompt = "", sessPersonalityName = "", sessVoice = "";
+  private double sessPitch = 0, sessRate = 0;
   private String personalityName = "Default", personalityPrompt = "";
+  private double personaPitch = 1.0, personaRate = 1.0;
   private TextView personalityView;
   private TextView userEcho, assistantEcho, wakeToggleView, wakePhraseView;
   private String customWake = "";
@@ -70,13 +72,14 @@ public class MainActivity extends Activity {
   private boolean speakReplies = true;
   private TextView voiceToggleView;
   private TextToSpeech tts;
+  // label, display name, style prompt, tts pitch, tts rate
   private static final String[][] PERSONALITIES = {
-    {"Default", ""},
-    {"Concise", "Keep answers as short as possible. No filler, no restating the question."},
-    {"Mentor", "Explain briefly as you go, like a patient senior engineer teaching a junior."},
-    {"Playful", "Be playful with light humor, never at the cost of technical accuracy."},
-    {"Formal", "Be precise and formal. No slang, no emoji."},
-    {"Custom", ""},
+    {"Default", "Assistant", "", "1.0", "1.0"},
+    {"Concise", "Ops", "Keep answers as short as possible. No filler, no restating the question.", "1.0", "1.08"},
+    {"Mentor", "Sage", "Explain briefly as you go, like a patient senior engineer teaching a junior.", "0.95", "0.92"},
+    {"Playful", "Spark", "Be playful with light humor, never at the cost of technical accuracy.", "1.15", "1.05"},
+    {"Formal", "Emissary", "Be precise and formal. No slang, no emoji.", "0.9", "0.95"},
+    {"Custom", "", "", "1.0", "1.0"},
   };
   private static final String[] TAB_NAMES = {"Session", "Connect", "Native", "Assistant", "Settings"};
 
@@ -216,6 +219,8 @@ public class MainActivity extends Activity {
     customWake = prefs.getString("wake_phrase", "");
     personalityName = prefs.getString("personality", personalityName);
     personalityPrompt = prefs.getString("personality_prompt", personalityPrompt);
+    personaPitch = Double.parseDouble(prefs.getString("persona_pitch", String.valueOf(personaPitch)));
+    personaRate = Double.parseDouble(prefs.getString("persona_rate", String.valueOf(personaRate)));
     if (prefs.contains("url")) urlField.setText(prefs.getString("url", ""));
     if (prefs.contains("token")) tokenField.setText(prefs.getString("token", ""));
     connectPanel.addView(tokenField, matchWrap(dp(8)));
@@ -327,7 +332,7 @@ public class MainActivity extends Activity {
       if (n.isEmpty()) return;
       assistantName = n;
       getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("assistant_name", n).apply();
-      assistantPill.setText(assistantName.toUpperCase() + " · ALPHA");
+      updateAssistantPill();
     });
     settingsPanel.addView(saveName, matchWrap(dp(16)));
     settingsPanel.addView(label("VOICE"), matchWrap(dp(6)));
@@ -662,11 +667,18 @@ public class MainActivity extends Activity {
     return i < 0 ? "" : text.substring(i + wakePhrase().length()).trim().replaceAll("^[,.]?\\s*", "");
   }
 
+  private void updateAssistantPill() {
+    if (assistantPill == null) return;
+    String name = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
+    assistantPill.setText(name.toUpperCase() + " · ALPHA");
+  }
+
   private void updatePersonalityView() {
     if (personalityView == null) return;
-    personalityView.setText("\u25C9  " + personalityName
-        + (personalityPrompt.isEmpty() ? "" : "  ·  " + (personalityPrompt.length() > 40
-            ? personalityPrompt.substring(0, 40) + "…" : personalityPrompt)));
+    personalityView.setText("\u25C9  " + personalityName + " · " + assistantName + "  (pitch "
+        + personaPitch + ", rate " + personaRate + ")"
+        + (personalityPrompt.isEmpty() ? "" : "\n" + (personalityPrompt.length() > 60
+            ? personalityPrompt.substring(0, 60) + "…" : personalityPrompt)));
   }
 
   private void personalityDialog() {
@@ -679,9 +691,13 @@ public class MainActivity extends Activity {
             customPersonalityDialog();
             return;
           }
-          personalityName = names[which];
-          personalityPrompt = PERSONALITIES[which][1];
+          personalityName = PERSONALITIES[which][0];
+          personalityPrompt = PERSONALITIES[which][2];
+          if (!PERSONALITIES[which][1].isEmpty()) assistantName = PERSONALITIES[which][1];
+          personaPitch = Double.parseDouble(PERSONALITIES[which][3]);
+          personaRate = Double.parseDouble(PERSONALITIES[which][4]);
           savePersonality();
+          updateWakeToggle();
         })
         .setNegativeButton("close", null)
         .show();
@@ -696,6 +712,8 @@ public class MainActivity extends Activity {
         .setPositiveButton("save", (d, w) -> {
           personalityPrompt = input.getText().toString().trim();
           personalityName = "Custom";
+          personaPitch = 1.0;
+          personaRate = 1.0;
           savePersonality();
         })
         .setNegativeButton("cancel", null)
@@ -706,7 +724,11 @@ public class MainActivity extends Activity {
     getSharedPreferences("shaman", MODE_PRIVATE).edit()
         .putString("personality", personalityName)
         .putString("personality_prompt", personalityPrompt)
+        .putString("assistant_name", assistantName)
+        .putString("persona_pitch", String.valueOf(personaPitch))
+        .putString("persona_rate", String.valueOf(personaRate))
         .apply();
+    updateAssistantPill();
     updatePersonalityView();
   }
 
@@ -1077,11 +1099,56 @@ public class MainActivity extends Activity {
     io.execute(this::loadHistory);
   }
 
+  private void chooseSessionPersonality() {
+    String[] names = new String[PERSONALITIES.length + 1];
+    names[0] = "Use global (" + personalityName + ")";
+    for (int i = 0; i < PERSONALITIES.length; i++) names[i + 1] = PERSONALITIES[i][0];
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Personality for this session")
+        .setItems(names, (d, which) -> {
+          if (which == 0) {
+            sessPersonality = "";
+            sessPersonalityPrompt = "";
+            sessPersonalityName = "";
+            sessPitch = sessRate = 0;
+          } else {
+            sessPersonality = PERSONALITIES[which - 1][0];
+            sessPersonalityPrompt = PERSONALITIES[which - 1][2];
+            sessPersonalityName = PERSONALITIES[which - 1][1];
+            sessPitch = Double.parseDouble(PERSONALITIES[which - 1][3]);
+            sessRate = Double.parseDouble(PERSONALITIES[which - 1][4]);
+          }
+          saveSessionSetting("personality", sessPersonality);
+          saveSessionSetting("personality_prompt", sessPersonalityPrompt);
+          saveSessionSetting("personality_name", sessPersonalityName);
+          saveSessionSetting("pitch", String.valueOf(sessPitch));
+          saveSessionSetting("rate", String.valueOf(sessRate));
+          updateSessionSettings();
+        }).show();
+  }
+
+  private void chooseSessionVoice() {
+    String[] options = {"Use global", "On", "Off"};
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Voice replies for this session")
+        .setItems(options, (d, which) -> {
+          sessVoice = which == 0 ? "" : options[which];
+          saveSessionSetting("voice", sessVoice);
+          updateSessionSettings();
+        }).show();
+  }
+
   private void loadSessionSettings() {
     android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
     sessModel = prefs.getString("s_" + sessionId + "_model", "");
     sessEffort = prefs.getString("s_" + sessionId + "_effort", "");
     sessAgent = prefs.getString("s_" + sessionId + "_agent", "");
+    sessPersonality = prefs.getString("s_" + sessionId + "_personality", "");
+    sessPersonalityPrompt = prefs.getString("s_" + sessionId + "_personality_prompt", "");
+    sessVoice = prefs.getString("s_" + sessionId + "_voice", "");
+    sessPersonalityName = prefs.getString("s_" + sessionId + "_personality_name", "");
+    sessPitch = Double.parseDouble(prefs.getString("s_" + sessionId + "_pitch", "0"));
+    sessRate = Double.parseDouble(prefs.getString("s_" + sessionId + "_rate", "0"));
     updateSessionSettings();
   }
 
@@ -1093,9 +1160,12 @@ public class MainActivity extends Activity {
   private void updateSessionSettings() {
     runOnUiThread(() -> {
       if (sessionSettings == null) return;
+      updateAssistantPill();
       sessionSettings.setText("model: " + (sessModel.isEmpty() ? "default" : sessModel)
           + " · thinking: " + (sessEffort.isEmpty() ? "default" : sessEffort)
-          + " · agent: " + (sessAgent.isEmpty() ? "default" : sessAgent));
+          + " · agent: " + (sessAgent.isEmpty() ? "default" : sessAgent)
+          + " · personality: " + (sessPersonality.isEmpty() ? "global" : sessPersonality)
+          + " · voice: " + (sessVoice.isEmpty() ? "global" : sessVoice));
     });
   }
 
@@ -1109,10 +1179,14 @@ public class MainActivity extends Activity {
         .setItems(new String[] {
             "Model · " + (sessModel.isEmpty() ? "default" : sessModel),
             "Thinking · " + (sessEffort.isEmpty() ? "default" : sessEffort),
-            "Agent · " + (sessAgent.isEmpty() ? "default" : sessAgent)}, (dialog, which) -> {
+            "Agent · " + (sessAgent.isEmpty() ? "default" : sessAgent),
+            "Personality · " + (sessPersonality.isEmpty() ? "global" : sessPersonality),
+            "Voice replies · " + (sessVoice.isEmpty() ? "global" : sessVoice)}, (dialog, which) -> {
           if (which == 0) chooseModel();
           else if (which == 1) chooseEffort();
-          else chooseAgent();
+          else if (which == 2) chooseAgent();
+          else if (which == 3) chooseSessionPersonality();
+          else chooseSessionVoice();
         })
         .setNegativeButton("close", null)
         .show();
@@ -1243,9 +1317,8 @@ public class MainActivity extends Activity {
 
   private void sendMessage(String text) {
     if (text.isEmpty()) { setVoiceState(0); return; }
-    String styled = personalityPrompt.isEmpty()
-        ? text
-        : "Style guidance for your reply: " + personalityPrompt + "\n\n" + text;
+    String style = sessPersonalityPrompt.isEmpty() ? personalityPrompt : sessPersonalityPrompt;
+    String styled = style.isEmpty() ? text : "Style guidance for your reply: " + style + "\n\n" + text;
     setVoiceState(2);
     try {
       if (sessionId.isEmpty()) {
@@ -1285,12 +1358,20 @@ public class MainActivity extends Activity {
           else if ("done".equals(event)) {
             append("\n[done · $" + d.optDouble("cost", 0) + "]\n", GREEN);
             String spoken = reply.toString().trim();
+            boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
             echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
-            if (!speakReplies || spoken.isEmpty()) setVoiceState(0);
-            if (speakReplies && !spoken.isEmpty()) {
+            if (!speak || spoken.isEmpty()) setVoiceState(0);
+            if (speak && !spoken.isEmpty()) {
+              String speaker = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
+              double pitch = sessPitch > 0 ? sessPitch : personaPitch;
+              double rate = sessRate > 0 ? sessRate : personaRate;
               runOnUiThread(() -> {
-                jarvisStatus.setText(assistantName + ": " + spoken);
-                if (tts != null) tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "turn");
+                jarvisStatus.setText(speaker + ": " + spoken);
+                if (tts != null) {
+                  tts.setPitch((float) pitch);
+                  tts.setSpeechRate((float) rate);
+                  tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "turn");
+                }
               });
             }
             break;
