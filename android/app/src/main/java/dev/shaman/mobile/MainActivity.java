@@ -488,7 +488,7 @@ public class MainActivity extends Activity {
     brandView.setTextSize(24);
     brandView.setTypeface(Typeface.DEFAULT_BOLD);
     drawer.addView(brandView, matchWrap(dp(2)));
-    drawer.addView(label("a coding agent for your terminal"), matchWrap(dp(18)));
+    drawer.addView(label("a coding agent for your phone!"), matchWrap(dp(18)));
 
     navViews = new TextView[TAB_NAMES.length];
     for (int i = 0; i < TAB_NAMES.length; i++) {
@@ -1085,7 +1085,11 @@ public class MainActivity extends Activity {
     @Override
     public void run() {
       if (voiceState == 1) {
-        wave.push(lastRms);  // your voice drives the bars
+        t += 0.22;
+        // real mic level when the recognizer reports it, plus a floor so it always moves
+        float floor = 0.16f + 0.1f * (float) Math.abs(Math.sin(t));
+        wave.push(Math.max(lastRms, floor));
+        lastRms *= 0.75f;  // decay back to the floor after a loud syllable
       } else if (voiceState == 3) {
         t += 0.35;  // the assistant's speech: a lively synthetic wave
         float level = (float) (0.35 + 0.3 * Math.abs(Math.sin(t)) + 0.2 * Math.abs(Math.sin(t * 2.7)));
