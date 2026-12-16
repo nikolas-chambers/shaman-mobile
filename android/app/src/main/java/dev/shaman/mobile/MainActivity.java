@@ -50,6 +50,12 @@ public class MainActivity extends Activity {
   private String reqUrl = "", reqToken = "";
   private String assistantName = "Assistant";
   private String sessModel = "", sessEffort = "", sessAgent = "";
+  private String personalityName = "Default", personalityPrompt = "";
+  private TextView personalityView;
+  private TextView userEcho, assistantEcho, wakeToggleView;
+  private boolean wakeMode;
+  private int listenMode;  // 0 = command, 1 = wake word
+  private final StringBuilder assistantEchoText = new StringBuilder();
   private volatile String sessionId = "";
   private View scrimView;
   private TextView[] navViews;
@@ -63,6 +69,14 @@ public class MainActivity extends Activity {
   private boolean speakReplies = true;
   private TextView voiceToggleView;
   private TextToSpeech tts;
+  private static final String[][] PERSONALITIES = {
+    {"Default", ""},
+    {"Concise", "Keep answers as short as possible. No filler, no restating the question."},
+    {"Mentor", "Explain briefly as you go, like a patient senior engineer teaching a junior."},
+    {"Playful", "Be playful with light humor, never at the cost of technical accuracy."},
+    {"Formal", "Be precise and formal. No slang, no emoji."},
+    {"Custom", ""},
+  };
   private static final String[] TAB_NAMES = {"Session", "Connect", "Native", "Assistant", "Settings"};
 
   private int dp(float n) { return (int) (n * getResources().getDisplayMetrics().density); }
@@ -197,6 +211,9 @@ public class MainActivity extends Activity {
     tokenField = field("token (optional on loopback)");
     android.content.SharedPreferences prefs = getSharedPreferences("shaman", MODE_PRIVATE);
     assistantName = prefs.getString("assistant_name", assistantName);
+    wakeMode = prefs.getBoolean("wake_word", false);
+    personalityName = prefs.getString("personality", personalityName);
+    personalityPrompt = prefs.getString("personality_prompt", personalityPrompt);
     if (prefs.contains("url")) urlField.setText(prefs.getString("url", ""));
     if (prefs.contains("token")) tokenField.setText(prefs.getString("token", ""));
     connectPanel.addView(tokenField, matchWrap(dp(8)));
@@ -264,6 +281,8 @@ public class MainActivity extends Activity {
     LinearLayout stageColumn = new LinearLayout(this);
     stageColumn.setOrientation(LinearLayout.VERTICAL);
     stageColumn.setGravity(Gravity.CENTER);
+    userEcho = echoView();
+    stageColumn.addView(userEcho, matchWrap(dp(4)));
     wave = new WaveView(this);
     wave.setColor(CYAN);
     stageColumn.addView(wave, new LinearLayout.LayoutParams(
@@ -276,6 +295,8 @@ public class MainActivity extends Activity {
     orbLp.topMargin = dp(18);
     orbLp.gravity = Gravity.CENTER_HORIZONTAL;
     stageColumn.addView(orb, orbLp);
+    assistantEcho = echoView();
+    stageColumn.addView(assistantEcho, matchWrap(dp(4)));
     jarvisStatus = new TextView(this);
     jarvisStatus.setTextColor(MUTED);
     jarvisStatus.setTextSize(14);
@@ -320,6 +341,31 @@ public class MainActivity extends Activity {
       if (tts != null) tts.speak("Shaman here. Voice is working.", TextToSpeech.QUEUE_FLUSH, null, "test");
     });
     settingsPanel.addView(testVoice, matchWrap(dp(14)));
+    settingsPanel.addView(label("WAKE WORD"), matchWrap(dp(6)));
+    wakeToggleView = new TextView(this);
+    wakeToggleView.setTextColor(CYAN);
+    wakeToggleView.setTextSize(15);
+    wakeToggleView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    wakeToggleView.setOnClickListener(v -> {
+      wakeMode = !wakeMode;
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().putBoolean("wake_word", wakeMode).apply();
+      updateWakeToggle();
+    updatePersonalityView();
+      if (wakeMode && voiceState == 0) startWakeLoop();
+      else if (!wakeMode && listenMode == 1) {
+        speech.cancel();
+        setVoiceState(0);
+      }
+    });
+    settingsPanel.addView(wakeToggleView, matchWrap(dp(4)));
+    settingsPanel.addView(label("Listens for \"hey assistant\" while the app is open on the Assistant tab. Android blocks background microphone use, so it cannot run with the screen off."), matchWrap(dp(14)));
+    settingsPanel.addView(label("PERSONALITY"), matchWrap(dp(6)));
+    personalityView = new TextView(this);
+    personalityView.setTextColor(CYAN);
+    personalityView.setTextSize(15);
+    personalityView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    personalityView.setOnClickListener(v -> personalityDialog());
+    settingsPanel.addView(personalityView, matchWrap(dp(4)));
     settingsPanel.addView(label("CONNECTION"), matchWrap(dp(6)));
     settingsPanel.addView(label("The server URL and token are remembered between launches."), matchWrap(0));
 
@@ -388,6 +434,8 @@ public class MainActivity extends Activity {
       loadSessionSettings();
     }
     selectTab(0);
+    updateWakeToggle();
+    updatePersonalityView();
     if (!sessionId.isEmpty()) io.execute(this::loadHistory);
     tts = new TextToSpeech(this, status -> {
       if (status != TextToSpeech.SUCCESS) log("tts init failed: " + status);
@@ -407,7 +455,12 @@ public class MainActivity extends Activity {
       @Override public void onBufferReceived(byte[] buffer) {}
       @Override public void onEndOfSpeech() {}
       @Override public void onError(int error) {
+        boolean wake = listenMode == 1;
         setVoiceState(0);
+        if (wake && wakeMode) {
+          anim.postDelayed(MainActivity.this::startWakeLoop, 600);  // restart the wake loop
+          return;
+        }
         jarvisStatus.setText("didn't catch that (" + error + ")");
       }
       @Override public void onResults(Bundle results) {
@@ -415,7 +468,13 @@ public class MainActivity extends Activity {
             results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
         if (heard == null || heard.isEmpty()) { setVoiceState(0); return; }
         String text = heard.get(0);
+        if (listenMode == 1) {
+          if (hasWake(text)) wakeContinuation(text);
+          else { setVoiceState(0); if (wakeMode) anim.postDelayed(MainActivity.this::startWakeLoop, 300); }
+          return;
+        }
         jarvisStatus.setText("you: " + text);
+        echo(userEcho, text, MUTED, 2500);
         setVoiceState(2);
         capture();
         io.execute(() -> sendMessage(text));
@@ -423,7 +482,14 @@ public class MainActivity extends Activity {
       @Override public void onPartialResults(Bundle partial) {
         java.util.ArrayList<String> h =
             partial.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-        if (h != null && !h.isEmpty()) jarvisStatus.setText(h.get(0));
+        if (h == null || h.isEmpty()) return;
+        String text = h.get(0);
+        if (listenMode == 1) {
+          if (hasWake(text)) wakeContinuation(text);
+          else liveEcho(userEcho, text, MUTED);
+        } else {
+          jarvisStatus.setText(text);
+        }
       }
       @Override public void onEvent(int eventType, Bundle params) {}
     });
@@ -433,6 +499,15 @@ public class MainActivity extends Activity {
   protected void onDestroy() {
     if (tts != null) tts.shutdown();
     super.onDestroy();
+  }
+
+  @Override
+  protected void onPause() {
+    if (speech != null && listenMode == 1) {
+      speech.cancel();
+      setVoiceState(0);
+    }
+    super.onPause();
   }
 
   @Override
@@ -529,13 +604,146 @@ public class MainActivity extends Activity {
     }
     sectionTitle.setText(TAB_NAMES[which]);
     if (which == 2 && nativeCatalog.getText().length() == 0) loadCatalog();
+    if (which == 3 && wakeMode && voiceState == 0) anim.postDelayed(this::startWakeLoop, 300);
+    if (which != 3 && listenMode == 1) {
+      speech.cancel();
+      setVoiceState(0);
+    }
   }
 
   // ---- Jarvis: system recognizer in, TTS out ----
 
+  private TextView echoView() {
+    TextView t = new TextView(this);
+    t.setTextColor(MUTED);
+    t.setTextSize(13.5f);
+    t.setGravity(Gravity.CENTER);
+    t.setMaxLines(3);
+    t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    t.setAlpha(0f);
+    return t;
+  }
+
+  private void echo(TextView view, String text, int color, long fadeAfterMs) {
+    runOnUiThread(() -> {
+      view.setText(text);
+      view.setTextColor(color);
+      view.animate().cancel();
+      view.setAlpha(1f);
+      view.animate().alpha(0f).setStartDelay(fadeAfterMs).setDuration(1200).start();
+    });
+  }
+
+  private void liveEcho(TextView view, String text, int color) {
+    runOnUiThread(() -> {
+      view.animate().cancel();
+      view.setAlpha(1f);
+      view.setTextColor(color);
+      view.setText(text);
+    });
+  }
+
+  private String wakePhrase() { return "hey " + assistantName.toLowerCase(); }
+
+  private boolean hasWake(String text) {
+    String t = text.toLowerCase();
+    return t.contains(wakePhrase()) || t.contains("hey jarvis") || t.contains("ok " + assistantName.toLowerCase());
+  }
+
+  private String afterWake(String text) {
+    for (String phrase : new String[] {wakePhrase(), "hey jarvis", "ok " + assistantName.toLowerCase()}) {
+      int i = text.toLowerCase().indexOf(phrase);
+      if (i >= 0) return text.substring(i + phrase.length()).trim().replaceAll("^[,.]?\\s*", "");
+    }
+    return "";
+  }
+
+  private void updatePersonalityView() {
+    if (personalityView == null) return;
+    personalityView.setText("\u25C9  " + personalityName
+        + (personalityPrompt.isEmpty() ? "" : "  ·  " + (personalityPrompt.length() > 40
+            ? personalityPrompt.substring(0, 40) + "…" : personalityPrompt)));
+  }
+
+  private void personalityDialog() {
+    String[] names = new String[PERSONALITIES.length];
+    for (int i = 0; i < names.length; i++) names[i] = PERSONALITIES[i][0];
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Personality")
+        .setItems(names, (d, which) -> {
+          if ("Custom".equals(names[which])) {
+            customPersonalityDialog();
+            return;
+          }
+          personalityName = names[which];
+          personalityPrompt = PERSONALITIES[which][1];
+          savePersonality();
+        })
+        .setNegativeButton("close", null)
+        .show();
+  }
+
+  private void customPersonalityDialog() {
+    EditText input = field("e.g. answer like a terse SRE, no small talk");
+    input.setText("Custom".equals(personalityName) ? personalityPrompt : "");
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Custom personality")
+        .setView(input)
+        .setPositiveButton("save", (d, w) -> {
+          personalityPrompt = input.getText().toString().trim();
+          personalityName = "Custom";
+          savePersonality();
+        })
+        .setNegativeButton("cancel", null)
+        .show();
+  }
+
+  private void savePersonality() {
+    getSharedPreferences("shaman", MODE_PRIVATE).edit()
+        .putString("personality", personalityName)
+        .putString("personality_prompt", personalityPrompt)
+        .apply();
+    updatePersonalityView();
+  }
+
+  private void updateWakeToggle() {
+    if (wakeToggleView == null) return;
+    wakeToggleView.setText(wakeMode ? "\u25C9  Wake word · on  (\"" + wakePhrase() + "\")"
+                                    : "\u25CB  Wake word · off");
+  }
+
+  private void startWakeLoop() {
+    if (!wakeMode || voiceState != 0 || speech == null) return;
+    if (panels == null || panels[3].getVisibility() != View.VISIBLE) return;
+    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+        != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+    listenMode = 1;
+    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+    intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+    speech.startListening(intent);
+    setVoiceState(4);
+  }
+
+  private void wakeContinuation(String heard) {
+    speech.cancel();
+    String rest = afterWake(heard);
+    if (!rest.isEmpty()) {
+      jarvisStatus.setText("you: " + rest);
+      echo(userEcho, rest, MUTED, 2500);
+      setVoiceState(2);
+      capture();
+      io.execute(() -> sendMessage(rest));
+    } else {
+      listenMode = 0;
+      startListening();
+    }
+  }
+
   private void onVoiceTap() {
-    if (voiceState == 1) {
-      speech.stopListening();
+    if (voiceState == 1 || voiceState == 4) {
+      speech.cancel();
+      listenMode = 0;
       setVoiceState(0);
       return;
     }
@@ -601,6 +809,15 @@ public class MainActivity extends Activity {
           anim.removeCallbacks(pulse);
           anim.post(pulse);
         }
+        case 4 -> {
+          orb.setText("Hey " + assistantName);
+          orb.setBackground(box(0xFF082F36, CYAN, 999));
+          orb.setTextColor(CYAN);
+          orb.setEnabled(true);
+          wave.setColor(CYAN);
+          anim.removeCallbacks(pulse);
+          wave.reset();
+        }
         default -> {
           orb.setText("Speak");
           orb.setBackground(box(CYAN, 0, 999));
@@ -609,6 +826,7 @@ public class MainActivity extends Activity {
           wave.setColor(CYAN);
           anim.removeCallbacks(pulse);
           wave.reset();
+          if (wakeMode && listenMode == 0) anim.postDelayed(this::startWakeLoop, 700);
         }
       }
     });
@@ -1005,6 +1223,9 @@ public class MainActivity extends Activity {
 
   private void sendMessage(String text) {
     if (text.isEmpty()) { setVoiceState(0); return; }
+    String styled = personalityPrompt.isEmpty()
+        ? text
+        : "Style guidance for your reply: " + personalityPrompt + "\n\n" + text;
     setVoiceState(2);
     try {
       if (sessionId.isEmpty()) {
@@ -1012,7 +1233,7 @@ public class MainActivity extends Activity {
         if (sessionId.isEmpty()) return;
       }
       HttpURLConnection c = open("/session/" + sessionId + "/message", "POST");
-      JSONObject req = new JSONObject().put("text", text);
+      JSONObject req = new JSONObject().put("text", styled);
       if (!sessModel.isEmpty()) req.put("model", sessModel);
       if (!sessEffort.isEmpty() && !"default".equals(sessEffort)) req.put("effort", sessEffort);
       if (!sessAgent.isEmpty()) req.put("agent", sessAgent);
@@ -1024,6 +1245,7 @@ public class MainActivity extends Activity {
       append("\n› " + text + "\n", MUTED);
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
       StringBuilder reply = new StringBuilder();
+      assistantEchoText.setLength(0);
       String event = "";
       for (String line; (line = r.readLine()) != null; ) {
         if (line.startsWith("event: ")) event = line.substring(7).trim();
@@ -1032,6 +1254,10 @@ public class MainActivity extends Activity {
           if ("text".equals(event)) {
             reply.append(d.optString("text"));
             append(d.optString("text"), FG);
+            assistantEchoText.append(d.optString("text"));
+            String tail = assistantEchoText.toString();
+            if (tail.length() > 400) tail = "…" + tail.substring(tail.length() - 400);
+            liveEcho(assistantEcho, tail, FG);
           }
           else if ("tool_start".equals(event)) append("\n» " + d.optString("name") + " " + d.optString("input") + "\n", MUTED);
           else if ("permission".equals(event)) append("\n[permission] " + d.optString("title") + "\n", AMBER);
@@ -1039,6 +1265,7 @@ public class MainActivity extends Activity {
           else if ("done".equals(event)) {
             append("\n[done · $" + d.optDouble("cost", 0) + "]\n", GREEN);
             String spoken = reply.toString().trim();
+            echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
             if (!speakReplies || spoken.isEmpty()) setVoiceState(0);
             if (speakReplies && !spoken.isEmpty()) {
               runOnUiThread(() -> {
