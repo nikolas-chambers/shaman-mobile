@@ -40,7 +40,7 @@ public class WaveView extends View {
     float barW = Math.max(gap * 0.45f, 2f);
     paint.setColor(color);
     for (int i = 0; i < levels.length; i++) {
-      float bh = Math.max(barW, levels[i] * h * 0.9f);
+      float bh = Math.max(barW, levels[i] * h * 0.65f);
       float x = gap * i + gap / 2;
       canvas.drawRoundRect(x - barW / 2, (h - bh) / 2, x + barW / 2, (h + bh) / 2, barW / 2, barW / 2, paint);
     }

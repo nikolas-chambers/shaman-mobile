@@ -300,12 +300,12 @@ public class MainActivity extends Activity {
     LinearLayout stageColumn = new LinearLayout(this);
     stageColumn.setOrientation(LinearLayout.VERTICAL);
     stageColumn.setGravity(Gravity.CENTER);
-    userEcho = echoView();
-    stageColumn.addView(userEcho, matchWrap(dp(4)));
     wave = new WaveView(this);
     wave.setColor(CYAN);
     stageColumn.addView(wave, new LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT, dp(120)));
+        LinearLayout.LayoutParams.MATCH_PARENT, dp(56)));  // skinny strip, above the words
+    userEcho = echoView();
+    stageColumn.addView(userEcho, matchWrap(dp(4)));
     orb = new TextView(this);
     orb.setTextSize(18);
     orb.setTypeface(Typeface.DEFAULT_BOLD);
