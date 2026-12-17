@@ -87,6 +87,7 @@ class Events final : public session::Events {
   void tool_end(const llm::ToolCallPart& c, const tool::Output& o) override {
     Json j = {{"id", c.id}, {"name", c.name}, {"title", o.title}, {"is_error", o.is_error}, {"output", o.text}};
     if (!o.diff.empty()) j["diff"] = o.diff;
+    for (auto& i : o.images) j["images"].push_back({{"media_type", i.media_type}, {"data", i.data}});
     emit(cb_, "tool_end", j, sid_);
   }
   void step_end(int step, const llm::Usage& u, const std::string& model) override {
@@ -211,7 +212,7 @@ JNIEXPORT jstring JNICALL Java_dev_shaman_mobile_NativeEngine_messages(JNIEnv* e
 // Runs one turn; blocks until it ends. Events go to cb.event(type, json); permission requests to
 // cb.ask(json) -> "once"/"always"/"reject"; questions to cb.question(json) -> answer.
 JNIEXPORT void JNICALL Java_dev_shaman_mobile_NativeEngine_prompt(JNIEnv* e, jclass, jstring id, jstring text, jstring model,
-                                                                  jstring effort, jobject cb) {
+                                                                  jstring effort, jobjectArray files, jobject cb) {
   std::string sid = utf8(e, id);
   jobject gcb = e->NewGlobalRef(cb);
   auto done = [&](const std::string& type, Json data) { emit(gcb, type, std::move(data), sid); };
@@ -241,6 +242,11 @@ JNIEXPORT void JNICALL Java_dev_shaman_mobile_NativeEngine_prompt(JNIEnv* e, jcl
     if (auto ef = utf8(e, effort); !ef.empty()) l.runner->set_effort(ef);
     session::PromptOptions po;
     if (auto m = utf8(e, model); !m.empty()) po.model = m;
+    for (jsize i = 0, n = files ? e->GetArrayLength(files) : 0; i < n; ++i) {  // attached photos (paths in app storage)
+      auto f = jstring(e->GetObjectArrayElement(files, i));
+      po.attachments.push_back(utf8(e, f));
+      e->DeleteLocalRef(f);
+    }
     l.cancel = false;
     Events ev(gcb, sid);
     auto r = l.runner->prompt(*info, utf8(e, text), ev, po);

@@ -31,8 +31,8 @@ final class NativeEngine {
   static native String session(String id);
   /** The message log, same shape as GET /session/:id/message. */
   static native String messages(String id);
-  /** Run one turn to the end; events go to cb. */
-  static native void prompt(String id, String text, String model, String effort, Callback cb);
+  /** Run one turn to the end; events go to cb. files: attached images (absolute paths). */
+  static native void prompt(String id, String text, String model, String effort, String[] files, Callback cb);
   static native void abort(String id);
   /** "" or an error. */
   static native String rename(String id, String title);

@@ -2850,7 +2850,7 @@ public class MainActivity extends Activity {
         final StringBuilder replyN = new StringBuilder();
         assistantEchoText.setLength(0);
         String effort = sessEffort.isEmpty() || "default".equals(sessEffort) ? "" : sessEffort;
-        NativeEngine.prompt(sessionId, styled, sessModel, effort, nativeCallback(replyN));
+        NativeEngine.prompt(sessionId, styled, sessModel, effort, new String[0], nativeCallback(replyN));
         return;
       }
       HttpURLConnection c = open("/session/" + sessionId + "/message", "POST");
