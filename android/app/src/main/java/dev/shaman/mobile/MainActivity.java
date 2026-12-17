@@ -266,14 +266,31 @@ public class MainActivity extends Activity {
 
     promptField = field("Message shaman");
     promptField.setBackground(null);
-    promptField.setMaxLines(6);
-    promptField.setPadding(dp(16), dp(12), dp(8), dp(12));
+    promptField.setMinLines(2);  // room for a second line, like Claude's composer
+    promptField.setMaxLines(8);
+    promptField.setGravity(Gravity.TOP | Gravity.START);
+    promptField.setPadding(dp(16), dp(14), dp(16), dp(4));
+    // Composer: the text box on top, a row of buttons under it (+ on the left; mic, stop, send right).
+    LinearLayout composerBox = new LinearLayout(this);
+    composerBox.setOrientation(LinearLayout.VERTICAL);
+    composerBox.setBackground(box(PANEL2, LINE, 26));
+    composerBox.addView(promptField, matchWrap(0));
     LinearLayout composer = new LinearLayout(this);
     composer.setOrientation(LinearLayout.HORIZONTAL);
-    composer.setGravity(Gravity.BOTTOM);
-    composer.setBackground(box(PANEL2, LINE, 24));
-    composer.setPadding(0, 0, dp(6), dp(6));
-    composer.addView(promptField, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    composer.setGravity(Gravity.CENTER_VERTICAL);
+    composer.setPadding(dp(8), dp(2), dp(8), dp(8));
+    composerBox.addView(composer, matchWrap(0));
+    TextView plus = new TextView(this);
+    plus.setText("+");
+    plus.setTextSize(22);
+    plus.setTextColor(FG);
+    plus.setGravity(Gravity.CENTER);
+    plus.setIncludeFontPadding(false);
+    plus.setContentDescription("More options");
+    pressable(plus, box(0, LINE, 999));
+    plus.setOnClickListener(v -> plusMenu());
+    composer.addView(plus, new LinearLayout.LayoutParams(dp(40), dp(40)));
+    composer.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
     Button send = new Button(this);
     send.setAllCaps(false);
     send.setTextSize(18);
@@ -301,9 +318,17 @@ public class MainActivity extends Activity {
     composer.addView(stopButton, stlp);
     TextView mic = new TextView(this);
     micButton = mic;
-    mic.setText("\uD83C\uDF99");
-    mic.setTextSize(16);
     mic.setGravity(Gravity.CENTER);
+    mic.setBackground(null);
+    android.graphics.drawable.Drawable micIcon = getDrawable(android.R.drawable.ic_btn_speak_now);
+    if (micIcon != null) {
+      micIcon = micIcon.mutate();
+      micIcon.setTint(FG);
+      micIcon.setBounds(0, 0, dp(20), dp(20));
+      mic.setCompoundDrawables(micIcon, null, null, null);
+    } else {
+      mic.setText("mic");
+    }
     mic.setContentDescription("Speak");
     pressable(mic, box(GREY, 0, 999));
     mic.setOnClickListener(v -> onVoiceTap());
@@ -333,7 +358,7 @@ public class MainActivity extends Activity {
       busy(sendButton, true);
       io.execute(() -> sendMessage(text));
     });
-    sessionPanel.addView(composer, matchWrap(dp(6)));
+    sessionPanel.addView(composerBox, matchWrap(dp(6)));
     android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
     chipScroll.setHorizontalScrollBarEnabled(false);
     LinearLayout chips = new LinearLayout(this);
@@ -3227,15 +3252,31 @@ public class MainActivity extends Activity {
     });
   }
 
-  /** The composer's round button: send (arrow) or stop (square) while a reply runs. */
-  /** Send stays available; while a reply runs, Stop replaces the mic beside it. */
+  /** Send stays available (it queues while busy); Stop shows beside it while a reply runs. */
   private void sendMode(boolean busy) {
     sendButton.setText("\u2191");
     sendButton.setTextColor(DARK);
     pressable(sendButton, box(CYAN, 0, 999));
     sendButton.setContentDescription(busy ? "Queue message" : "Send");
     if (stopButton != null) stopButton.setVisibility(busy ? View.VISIBLE : View.GONE);
-    if (micButton != null) micButton.setVisibility(busy ? View.GONE : View.VISIBLE);
+    if (micButton != null) micButton.setVisibility(View.VISIBLE);  // always there, like Claude
+  }
+
+  /** The composer's + : chat options. Attachments join here with image support. */
+  private void plusMenu() {
+    capture();
+    String[] items = {"Model", "Effort", "Agent", "Chat settings", "New chat"};
+    new android.app.AlertDialog.Builder(this)
+        .setItems(items, (d, which) -> {
+          switch (which) {
+            case 0: chooseModel(); break;
+            case 1: chooseEffort(); break;
+            case 2: chooseAgent(); break;
+            case 3: sessionSettingsDialog(); break;
+            default: newChat();
+          }
+        })
+        .show();
   }
 
   private void enqueue(String text) {
