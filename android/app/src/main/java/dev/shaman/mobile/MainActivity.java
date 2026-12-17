@@ -326,6 +326,8 @@ public class MainActivity extends Activity {
       micIcon.setTint(FG);
       micIcon.setBounds(0, 0, dp(20), dp(20));
       mic.setCompoundDrawables(micIcon, null, null, null);
+      mic.setPadding(dp(10), 0, 0, 0);  // (40 dp button - 20 dp icon) / 2: an icon-only TextView draws it at the left edge
+      mic.setCompoundDrawablePadding(0);
     } else {
       mic.setText("mic");
     }
