@@ -2640,8 +2640,19 @@ public class MainActivity extends Activity {
     });
   }
 
+  private String renderedSession = "";
+
+  /** Redraw a chat. Reloading the same chat keeps your place if you had scrolled up; else go to the end. */
   private void renderHistory(JSONArray arr) {
       runOnUiThread(() -> {
+        boolean same = sessionId.equals(renderedSession);
+        boolean keep = same && !atBottom();
+        int y = transcriptScroll.getScrollY();
+        renderedSession = sessionId;
+        transcriptScroll.post(() -> {  // after the new views are laid out
+          if (keep) transcriptScroll.scrollTo(0, y);
+          else transcriptScroll.fullScroll(View.FOCUS_DOWN);
+        });
         clearTranscript();
         for (int i = 0; i < arr.length(); i++) {
           JSONObject m = arr.optJSONObject(i);
