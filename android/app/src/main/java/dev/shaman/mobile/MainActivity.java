@@ -356,6 +356,7 @@ public class MainActivity extends Activity {
         return;
       }
       busy(sendButton, true);
+      sendMode(true);  // Stop right away, not after the server answers
       io.execute(() -> sendMessage(text));
     });
     sessionPanel.addView(composerBox, matchWrap(dp(6)));
@@ -2590,10 +2591,16 @@ public class MainActivity extends Activity {
       if (code >= 400) { show("HTTP " + code + ": " + body); return; }
       JSONArray arr = new JSONArray(body);
       setConn(1);
-      try {  // the chat's title for the top bar
+      boolean running = false;
+      try {  // the chat's title for the top bar, and whether a reply is still running on it
         HttpURLConnection t = open("/session/" + sessionId, "GET");
-        if (t.getResponseCode() == 200) setChatTitle(cleanTitle(new JSONObject(readAll(t.getInputStream())).optString("title")));
+        if (t.getResponseCode() == 200) {
+          JSONObject info = new JSONObject(readAll(t.getInputStream()));
+          setChatTitle(cleanTitle(info.optString("title")));
+          running = info.optBoolean("busy", false);
+        }
       } catch (Exception ignored) {}
+      if (running && streams == 0 && !following) followRunning(sessionId);
       renderHistory(arr);
     } catch (Exception e) {
       setConn(2);
@@ -2602,6 +2609,33 @@ public class MainActivity extends Activity {
       alert("Could not reconnect", "Session " + sessionId + "\n" + e.getMessage()
           + "\n\nCheck the server URL and token on the Connections screen.");
     }
+  }
+
+  private volatile boolean following;
+
+  /**
+   * A reply is running that this screen didn't start (app reopened, chat switched, connection
+   * back): show Stop and draw the rest of it live, then reload the finished transcript.
+   */
+  private void followRunning(String session) {
+    following = true;
+    busyElsewhere = true;
+    runOnUiThread(() -> sendMode(true));
+    showThinking();
+    io.execute(() -> {
+      try {
+        resume(session, new StringBuilder());
+      } finally {
+        following = false;
+        busyElsewhere = false;
+        runOnUiThread(this::hideThinking);
+        runOnUiThread(() -> sendMode(streams > 0));
+        if (session.equals(sessionId)) {
+          loadHistory();
+          sendNextQueued();
+        }
+      }
+    });
   }
 
   private void renderHistory(JSONArray arr) {
