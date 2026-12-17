@@ -15,6 +15,7 @@ google-services.json
 
 # APK build output
 android/build-apk/
+android/build-native/
 
 # local handoff notes
 HANDOFF.md

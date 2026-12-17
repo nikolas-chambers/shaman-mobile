@@ -53,11 +53,13 @@ mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/lib/arm64-v8a"
 
 echo "== native core (NDK $(basename "$NDK"), arm64-v8a) =="
 TOOLCHAIN="$(cd ../native/android && pwd)/arm64-toolchain.cmake"
-SHAMAN_NDK="$NDK" cmake -S ../native/android -B "$OUT/native" -G Ninja \
+# The native build lives outside $OUT so it stays incremental: the full core is ~100 files.
+NATIVE=build-native
+SHAMAN_NDK="$NDK" cmake -S ../native/android -B "$NATIVE" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DCMAKE_BUILD_TYPE=Release \
   -DSHAMAN_CLI_DIR="$SHAMAN_CLI_DIR" -DSHAMAN_DEPS_INCLUDE="$SHAMAN_DEPS_INCLUDE" >/dev/null
-cmake --build "$OUT/native"
-cp "$OUT/native/libshaman_jni.so" "$OUT/lib/arm64-v8a/"
+cmake --build "$NATIVE" -j "${JOBS:-2}"  # proot hosts: keep parallelism low
+cp "$NATIVE/libshaman_jni.so" "$OUT/lib/arm64-v8a/"
 # libc++ is shared (the NDK standard): package it next to our library.
 cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/lib/arm64-v8a/"
 # Some NDKs ship libc++ with debug info (9 MB vs 2 MB): strip what we package.

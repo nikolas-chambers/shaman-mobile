@@ -13,14 +13,20 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
   Stop, and a queue for messages sent while a reply runs. Long-press to copy, or to edit and
   resend / retry your last message (the server rolls back that turn, files included).
 - Permission requests answered inline (Allow once / Always / Deny); question prompts.
-- Recents in the drawer; per-chat model, effort, agent and personality chips.
+- Recents in the drawer (long-press a chat to rename or delete it); per-chat model, effort,
+  agent and personality chips.
 - If a stream drops, the app follows the reply on `/event` until it ends.
 - A searchable native model catalog (shaman's C++ core plus the curated model DB).
 - An alpha voice assistant: push-to-talk or wake word, spoken replies (pick a voice and pitch in Settings), and a floating bubble.
 - The token is encrypted with an Android Keystore key and excluded from backups.
 
-Not built yet: iOS, push notifications, and native shaman (the agent running in the app with
-your own API keys, no server); native is next.
+- **Native shaman (beta):** the same agent the CLI runs, built into the app. Add a provider key
+  under Connections → On this phone and chats run on the phone, no server. It works in a
+  private folder inside the app and asks before editing files or running commands. HTTP goes
+  through Android's own stack (`native/android/shaman_http_jni.cpp`); MCP sign-in is not
+  available there yet.
+
+Not built yet: iOS, push notifications, edit/retry for phone chats.
 
 ## Three modes
 

@@ -44,6 +44,14 @@ public class MainActivity extends Activity {
   private static java.io.File logFile;
   private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(3);  // a stream must not block later calls
   private EditText urlField, tokenField, promptField;
+  // Native shaman: chats can run on the server or right here (NativeEngine). Each keeps its own
+  // last-chat pref; the engine starts lazily with the provider keys from the Connections screen.
+  private volatile boolean nativeMode;
+  private volatile boolean engineReady;
+  private final java.util.Map<String, Object[]> nativeWaits = new java.util.concurrent.ConcurrentHashMap<>();  // id -> {latch, answer[]}
+  private static final String[][] NATIVE_KEYS = {
+      {"OpenRouter", "OPENROUTER_API_KEY"}, {"Anthropic", "ANTHROPIC_API_KEY"},
+      {"OpenAI", "OPENAI_API_KEY"}, {"Google Gemini", "GEMINI_API_KEY"}};
   private View thinkingView;          // "thinking" dots until the first words or tool call
   private TextView jumpButton;         // "jump to latest" when scrolled up
   private TextView lastUserBubble;     // the newest prompt: long-press offers edit / retry
@@ -632,7 +640,8 @@ public class MainActivity extends Activity {
 
     setContentView(root);
     root.requestApplyInsets();
-    sessionId = prefs.getString("session", "");
+    nativeMode = "native".equals(prefs.getString("backend", "server"));
+    sessionId = prefs.getString(sessionPref(), "");
     if (!sessionId.isEmpty()) {
       setChatTitle("Chat");
       loadSessionSettings();
@@ -867,11 +876,49 @@ public class MainActivity extends Activity {
     lt.setTextSize(15.5f);
     lt.setTypeface(Typeface.DEFAULT_BOLD);
     local.addView(lt);
-    TextView ld = label("Run the agent right here: your own API keys, no computer or server needed. Coming soon.");
+    TextView ld = label("Run the agent right here with your own API key: no computer or server needed. "
+        + "It works in a private Projects folder inside the app and asks before editing files or running commands.");
     ld.setPadding(0, dp(4), 0, dp(10));
     local.addView(ld);
-    TextView soon = chip("Coming soon", v -> status("Native shaman is in the works."));
-    local.addView(soon);
+    android.content.SharedPreferences kp = getSharedPreferences("shaman", MODE_PRIVATE);
+    for (String[] k : NATIVE_KEYS) {
+      EditText key = new EditText(this);
+      key.setHint(k[0] + " API key");
+      key.setSingleLine(true);
+      key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+      key.setText(SecureStore.get(kp, "key_" + k[1]));
+      key.setTextColor(FG);
+      key.setHintTextColor(MUTED);
+      key.setTextSize(14);
+      key.setBackground(box(BG, LINE, 10));
+      key.setPadding(dp(12), dp(10), dp(12), dp(10));
+      key.setOnFocusChangeListener((v, focused) -> {
+        if (focused) return;
+        String val = key.getText().toString().trim();
+        if (val.equals(SecureStore.get(kp, "key_" + k[1]))) return;
+        SecureStore.put(kp, "key_" + k[1], val);
+        engineReady = false;  // restart with the new keys on next use
+      });
+      local.addView(key, matchWrap(dp(8)));
+    }
+    TextView keyHint = label("Keys stay on this phone, encrypted. OpenRouter alone covers most models.");
+    keyHint.setPadding(0, dp(8), 0, dp(10));
+    local.addView(keyHint);
+    usePhoneButton = button("Use this phone", true);
+    useServerButton = button("Use the server", false);
+    usePhoneButton.setOnClickListener(v -> {
+      View f = getCurrentFocus();
+      if (f != null) f.clearFocus();  // save a key still being typed
+      setBackend(true);
+      selectTab(0);
+    });
+    useServerButton.setOnClickListener(v -> {
+      setBackend(false);
+      selectTab(0);
+    });
+    local.addView(usePhoneButton, matchWrap(0));
+    local.addView(useServerButton, matchWrap(dp(8)));
+    updateBackendButtons();
     connectPanel.addView(local, matchWrap(0));
   }
 
@@ -1371,7 +1418,7 @@ public class MainActivity extends Activity {
     if (!url.equals(base())) {  // a session id from another server means nothing here
       sessionId = "";
       setChatTitle("New chat");
-      getSharedPreferences("shaman", MODE_PRIVATE).edit().remove("session").apply();
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().remove(sessionPref()).apply();
     }
     urlField.setText(url);
     tokenField.setText(token == null ? "" : token);
@@ -1831,6 +1878,20 @@ public class MainActivity extends Activity {
   }
 
   private void listSessions() {
+    if (nativeMode) {
+      try {
+        if (!ensureEngine()) return;
+        JSONArray arr = new JSONArray(NativeEngine.sessions());
+        runOnUiThread(() -> renderRecents(arr));
+        setConn(1);
+      } catch (Exception e) {
+        log("native sessions: " + e);
+      } finally {
+        quietList = false;
+        runOnUiThread(() -> listButton.setEnabled(true));
+      }
+      return;
+    }
     try {
       HttpURLConnection c = open("/session", "GET");
       int code = c.getResponseCode();
@@ -1841,7 +1902,23 @@ public class MainActivity extends Activity {
         return;
       }
       JSONArray arr = new JSONArray(body);
-      runOnUiThread(() -> {
+      runOnUiThread(() -> renderRecents(arr));
+      setConn(1);
+      if (!quietList) status("connected \u00B7 " + arr.length() + " chat(s)");
+    } catch (Exception e) {
+      log("error: " + e);
+      setConn(2);
+      if (quietList) return;  // a background refresh must not wipe the chat with an error
+      show("error: " + e);
+      status(e.getClass().getSimpleName() + ": " + e.getMessage() + "  ("
+          + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
+    } finally {
+      quietList = false;
+      runOnUiThread(() -> listButton.setEnabled(true));
+    }
+  }
+
+  private void renderRecents(JSONArray arr) {
         sessionsBox.removeAllViews();
         if (arr.length() == 0) {
           TextView none = label("No chats yet. Start one above.");
@@ -1875,22 +1952,216 @@ public class MainActivity extends Activity {
             pick(id, title);
             closeDrawerIfOpen();
           });
+          row.setOnLongClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            chatMenu(id, title);
+            return true;
+          });
           sessionsBox.addView(row, matchWrap(dp(2)));
         }
-      });
-      setConn(1);
-      if (!quietList) status("connected \u00B7 " + arr.length() + " chat(s)");
-    } catch (Exception e) {
-      log("error: " + e);
+  }
+
+  /** Long-press on a chat in Recents: rename or delete it (server and phone chats alike). */
+  private void chatMenu(String id, String title) {
+    new android.app.AlertDialog.Builder(this)
+        .setTitle(title)
+        .setItems(new String[] {"Rename", "Delete"}, (d, which) -> {
+          if (which == 0) renameChat(id, title);
+          else confirmDelete(id, title);
+        })
+        .show();
+  }
+
+  private void renameChat(String id, String title) {
+    EditText in = new EditText(this);
+    in.setText(title);
+    in.setSelectAllOnFocus(true);
+    in.setSingleLine(true);
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Rename chat")
+        .setView(in)
+        .setPositiveButton("Save", (d, w) -> {
+          String t = in.getText().toString().trim();
+          if (t.isEmpty()) return;
+          io.execute(() -> {
+            String err = "";
+            try {
+              if (nativeMode) {
+                err = NativeEngine.rename(id, t);
+              } else {
+                HttpURLConnection c = open("/session/" + id + "/title", "POST");
+                try (OutputStream out = c.getOutputStream()) {
+                  out.write(new JSONObject().put("title", t).toString().getBytes());
+                }
+                if (c.getResponseCode() >= 400) err = "HTTP " + c.getResponseCode();
+              }
+            } catch (Exception e) {
+              err = e.getMessage();
+            }
+            if (!err.isEmpty()) { status("rename failed: " + err); return; }
+            if (id.equals(sessionId)) setChatTitle(t);
+            quietList = true;
+            listSessions();
+          });
+        })
+        .setNegativeButton("Cancel", null)
+        .show();
+  }
+
+  private void confirmDelete(String id, String title) {
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Delete chat?")
+        .setMessage("\u201C" + title + "\u201D and its messages will be removed for good.")
+        .setPositiveButton("Delete", (d, w) -> io.execute(() -> {
+          String err = "";
+          try {
+            if (nativeMode) {
+              err = NativeEngine.remove(id);
+            } else {
+              HttpURLConnection c = open("/session/" + id, "DELETE");
+              int code = c.getResponseCode();
+              if (code == 409) err = "it is still running";
+              else if (code >= 400) err = "HTTP " + code;
+            }
+          } catch (Exception e) {
+            err = e.getMessage();
+          }
+          if (!err.isEmpty()) { status("delete failed: " + err); return; }
+          if (id.equals(sessionId)) {
+            sessionId = "";
+            getSharedPreferences("shaman", MODE_PRIVATE).edit().remove(sessionPref()).apply();
+            runOnUiThread(() -> {
+              clearTranscript();
+              setChatTitle("New chat");
+            });
+          }
+          quietList = true;
+          listSessions();
+        }))
+        .setNegativeButton("Cancel", null)
+        .show();
+  }
+
+  // ---- native shaman --------------------------------------------------------------
+
+  private String sessionPref() { return nativeMode ? "native_session" : "session"; }
+
+  /** "KEY=value" lines for the engine from the keys saved on the Connections screen. */
+  private String nativeEnv() {
+    android.content.SharedPreferences p = getSharedPreferences("shaman", MODE_PRIVATE);
+    StringBuilder env = new StringBuilder();
+    for (String[] k : NATIVE_KEYS) env.append(k[1]).append('=').append(SecureStore.get(p, "key_" + k[1])).append('\n');
+    return env.toString();
+  }
+
+  private boolean hasNativeKey() {
+    android.content.SharedPreferences p = getSharedPreferences("shaman", MODE_PRIVATE);
+    for (String[] k : NATIVE_KEYS) if (!SecureStore.get(p, "key_" + k[1]).isEmpty()) return true;
+    return false;
+  }
+
+  /** Start the engine once (background thread). False, with a message, if it can't run yet. */
+  private synchronized boolean ensureEngine() {
+    if (engineReady) return true;
+    if (!hasNativeKey()) {
       setConn(2);
-      if (quietList) return;  // a background refresh must not wipe the chat with an error
-      show("error: " + e);
-      status(e.getClass().getSimpleName() + ": " + e.getMessage() + "  ("
-          + (reqUrl.isEmpty() ? base() : reqUrl) + ")");
-    } finally {
-      quietList = false;
-      runOnUiThread(() -> listButton.setEnabled(true));
+      show("Native shaman needs a provider key. Add one under Connections \u2192 On this phone.");
+      return false;
     }
+    try {
+      java.io.File home = new java.io.File(getFilesDir(), "shaman");
+      java.io.File work = new java.io.File(getFilesDir(), "workspace");
+      String err = NativeEngine.init(home.getAbsolutePath(), work.getAbsolutePath(), nativeEnv());
+      if (!err.isEmpty()) {
+        setConn(2);
+        show("Native shaman could not start: " + err);
+        return false;
+      }
+      engineReady = true;
+      setConn(1);
+      return true;
+    } catch (Throwable t) {
+      setConn(2);
+      show("Native shaman is unavailable on this build: " + t);
+      return false;
+    }
+  }
+
+  /** Switch where chats run. Each side remembers its own last chat. */
+  private void setBackend(boolean phone) {
+    nativeMode = phone;
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("backend", phone ? "native" : "server").apply();
+    sessionId = getSharedPreferences("shaman", MODE_PRIVATE).getString(sessionPref(), "");
+    setConn(0);
+    setChatTitle(sessionId.isEmpty() ? "New chat" : "Chat");
+    clearTranscript();
+    sessionsBox.removeAllViews();
+    updateBackendButtons();
+    capture();
+    io.execute(() -> {
+      if (!sessionId.isEmpty()) loadHistory();
+      quietList = true;
+      listSessions();
+    });
+  }
+
+  private Button useServerButton, usePhoneButton;
+
+  private void updateBackendButtons() {
+    if (useServerButton == null) return;
+    useServerButton.setText(nativeMode ? "Use the server" : "\u2713  Chats run on the server");
+    useServerButton.setEnabled(nativeMode);
+    usePhoneButton.setText(nativeMode ? "\u2713  Chats run on this phone" : "Use this phone");
+  }
+
+  /** Bridges a native turn to the chat: events render like the server's, prompts wait for taps. */
+  private NativeEngine.Callback nativeCallback(StringBuilder reply) {
+    return new NativeEngine.Callback() {
+      @Override public void event(String type, String json) {
+        try {
+          onEvent(type, new JSONObject(json), reply);
+        } catch (Exception e) {
+          log("native event: " + e);
+        }
+      }
+
+      @Override public String ask(String json) {
+        try {
+          JSONObject d = new JSONObject(json);
+          return waitNative(d.optString("id"), "reject", () -> askPermission(d.optString("id"), d.optString("title")));
+        } catch (Exception e) {
+          return "reject";
+        }
+      }
+
+      @Override public String question(String json) {
+        try {
+          JSONObject d = new JSONObject(json);
+          return waitNative(d.optString("id"), "", () -> askQuestion(d));
+        } catch (Exception e) {
+          return "";
+        }
+      }
+    };
+  }
+
+  /** Show a prompt and block the engine's thread until the user answers (10 minutes, then fallback). */
+  private String waitNative(String id, String fallback, Runnable show) throws InterruptedException {
+    java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+    String[] answer = {fallback};
+    nativeWaits.put(id, new Object[] {latch, answer});
+    show.run();
+    latch.await(10, java.util.concurrent.TimeUnit.MINUTES);
+    nativeWaits.remove(id);
+    return answer[0];
+  }
+
+  private boolean completeNative(String id, String value) {
+    Object[] w = nativeWaits.get(id);
+    if (w == null) return false;
+    ((String[]) w[1])[0] = value;
+    ((java.util.concurrent.CountDownLatch) w[0]).countDown();
+    return true;
   }
 
   /** "now", "5m", "3h", "yesterday", "Mon", "Dec 12" from epoch ms. */
@@ -1909,7 +2180,7 @@ public class MainActivity extends Activity {
     sessionId = id;
     loadSessionSettings();
     setChatTitle(cleanTitle(title));
-    getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("session", id).apply();
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().putString(sessionPref(), id).apply();
     selectTab(0);
     capture();
     io.execute(this::loadHistory);
@@ -2187,6 +2458,10 @@ public class MainActivity extends Activity {
   }
 
   private void answerQuestion(String id, String answer) {
+    if (completeNative(id, answer)) {
+      append("[answer] " + (answer.isEmpty() ? "(skipped)" : answer) + "\n", MUTED);
+      return;
+    }
     io.execute(() -> {
       try {
         HttpURLConnection c = open("/question/" + id, "POST");
@@ -2203,6 +2478,7 @@ public class MainActivity extends Activity {
   }
 
   private void answerPermission(String id, String reply) {
+    if (completeNative(id, reply)) return;
     io.execute(() -> {
       try {
         HttpURLConnection c = open("/permission/" + id, "POST");
@@ -2220,6 +2496,12 @@ public class MainActivity extends Activity {
 
   private void abortSession() {
     if (sessionId.isEmpty()) return;
+    if (nativeMode) {
+      NativeEngine.abort(sessionId);
+      for (Object[] w : nativeWaits.values()) ((java.util.concurrent.CountDownLatch) w[0]).countDown();  // release prompts
+      runOnUiThread(() -> sendMode(streams > 0));
+      return;
+    }
     try {
       HttpURLConnection c = open("/session/" + sessionId + "/abort", "POST");
       try (OutputStream out = c.getOutputStream()) {
@@ -2248,7 +2530,7 @@ public class MainActivity extends Activity {
         setVoiceState(0);
       }
     });
-    getSharedPreferences("shaman", MODE_PRIVATE).edit().remove("session").apply();
+    getSharedPreferences("shaman", MODE_PRIVATE).edit().remove(sessionPref()).apply();
     runOnUiThread(() -> {
       setChatTitle("New chat");
       sessionSettings.setText("model: default · thinking: default · agent: default");
@@ -2260,6 +2542,18 @@ public class MainActivity extends Activity {
 
   private void loadHistory() {
     if (sessionId.isEmpty()) return;
+    if (nativeMode) {
+      if (!ensureEngine()) return;
+      try {
+        JSONObject info = new JSONObject(NativeEngine.session(sessionId));
+        if (info.has("error")) { forgetSession("that chat no longer exists on this phone"); return; }
+        setChatTitle(cleanTitle(info.optString("title")));
+        renderHistory(new JSONArray(NativeEngine.messages(sessionId)));
+      } catch (Exception e) {
+        status("history error: " + e.getMessage());
+      }
+      return;
+    }
     try {
       HttpURLConnection c = open("/session/" + sessionId + "/message", "GET");
       int code = c.getResponseCode();
@@ -2275,6 +2569,17 @@ public class MainActivity extends Activity {
         HttpURLConnection t = open("/session/" + sessionId, "GET");
         if (t.getResponseCode() == 200) setChatTitle(cleanTitle(new JSONObject(readAll(t.getInputStream())).optString("title")));
       } catch (Exception ignored) {}
+      renderHistory(arr);
+    } catch (Exception e) {
+      setConn(2);
+      log("history: " + e);
+      status("history error: " + e.getMessage());
+      alert("Could not reconnect", "Session " + sessionId + "\n" + e.getMessage()
+          + "\n\nCheck the server URL and token on the Connections screen.");
+    }
+  }
+
+  private void renderHistory(JSONArray arr) {
       runOnUiThread(() -> {
         clearTranscript();
         for (int i = 0; i < arr.length(); i++) {
@@ -2295,16 +2600,30 @@ public class MainActivity extends Activity {
           }
         }
       });
-    } catch (Exception e) {
-      setConn(2);
-      log("history: " + e);
-      status("history error: " + e.getMessage());
-      alert("Could not reconnect", "Session " + sessionId + "\n" + e.getMessage()
-          + "\n\nCheck the server URL and token on the Connect tab.");
-    }
   }
 
   private void newSession() {
+    if (nativeMode) {
+      try {
+        if (!ensureEngine()) return;
+        JSONObject r = new JSONObject(NativeEngine.create());
+        if (r.has("error")) { show(r.optString("error")); return; }
+        String id = r.optString("id");
+        sessionId = id;
+        loadSessionSettings();
+        getSharedPreferences("shaman", MODE_PRIVATE).edit().putString(sessionPref(), id).apply();
+        runOnUiThread(() -> {
+          setChatTitle("New chat");
+          selectTab(0);
+          clearTranscript();
+        });
+      } catch (Exception e) {
+        show("error: " + e);
+      } finally {
+        runOnUiThread(() -> newButton.setEnabled(true));
+      }
+      return;
+    }
     try {
       HttpURLConnection c = open("/session", "POST");
       try (OutputStream out = c.getOutputStream()) {
@@ -2316,7 +2635,7 @@ public class MainActivity extends Activity {
       String id = new JSONObject(body).optString("id");
       sessionId = id;
       loadSessionSettings();
-      getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("session", id).apply();
+      getSharedPreferences("shaman", MODE_PRIVATE).edit().putString(sessionPref(), id).apply();
       runOnUiThread(() -> {
         setChatTitle("New chat");
         selectTab(0);
@@ -2346,53 +2665,61 @@ public class MainActivity extends Activity {
       if (!line.startsWith("data: ")) continue;
       JSONObject d = new JSONObject(line.substring(6));
       if (session != null && !session.equals(d.optString("session"))) continue;
-      if ("text".equals(event)) {
-        reply.append(d.optString("text"));
-        append(d.optString("text"), FG);
-        assistantEchoText.append(d.optString("text"));
-        String tail = assistantEchoText.toString();
-        if (tail.length() > 400) tail = "…" + tail.substring(tail.length() - 400);
-        liveEcho(assistantEcho, tail, FG);
-      }
-      else if ("tool_start".equals(event)) {
-        String name = d.optString("name"), input = d.optString("input");
-        runOnUiThread(() -> toolCard(name, input));
-      }
-      else if ("permission".equals(event)) {
-        askPermission(d.optString("id"), d.optString("title"));
-      }
-      else if ("question".equals(event)) {
-        append("\n[question] " + d.optString("question") + "\n", AMBER);
-        askQuestion(d);
-      }
-      else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
-      else if ("done".equals(event)) {
-        append(money(d.optDouble("cost", 0)) + " · " + tokens(d.optLong("input_tokens", 0)) + " in / "
-            + tokens(d.optLong("output_tokens", 0)) + " out\n", MUTED);
-        String spoken = reply.toString().trim();
-        boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
-        echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
-        if (!speak || spoken.isEmpty()) setVoiceState(0);
-        if (speak && !spoken.isEmpty()) {
-          String speaker = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
-          double pitch = sessPitch > 0 ? sessPitch : personaPitch;
-          double rate = sessRate > 0 ? sessRate : personaRate;
-          runOnUiThread(() -> {
-            jarvisStatus.setText(speaker + ": " + spoken);
-            if (tts != null) {
-              tts.setPitch((float) pitch);
-              tts.setSpeechRate((float) rate);
-              speakReply(spoken);
-            } else {
-              setVoiceState(0);
-            }
-          });
-        }
-        return true;
-      }
-      if ("error".equals(event)) return true;
+      if (onEvent(event, d, reply)) return true;
     }
     return false;
+  }
+
+  /**
+   * Render one event of a turn (server SSE or native engine; same names and fields). Returns true
+   * when the turn is over (done or error).
+   */
+  private boolean onEvent(String event, JSONObject d, StringBuilder reply) {
+    if ("text".equals(event)) {
+      reply.append(d.optString("text"));
+      append(d.optString("text"), FG);
+      assistantEchoText.append(d.optString("text"));
+      String tail = assistantEchoText.toString();
+      if (tail.length() > 400) tail = "…" + tail.substring(tail.length() - 400);
+      liveEcho(assistantEcho, tail, FG);
+    }
+    else if ("tool_start".equals(event)) {
+      String name = d.optString("name"), input = d.optString("input");
+      runOnUiThread(() -> toolCard(name, input));
+    }
+    else if ("permission".equals(event)) {
+      askPermission(d.optString("id"), d.optString("title"));
+    }
+    else if ("question".equals(event)) {
+      append("\n[question] " + d.optString("question") + "\n", AMBER);
+      askQuestion(d);
+    }
+    else if ("error".equals(event)) append("\n[error] " + d.optString("message") + "\n", RED);
+    else if ("done".equals(event)) {
+      append(money(d.optDouble("cost", 0)) + " · " + tokens(d.optLong("input_tokens", 0)) + " in / "
+          + tokens(d.optLong("output_tokens", 0)) + " out\n", MUTED);
+      String spoken = reply.toString().trim();
+      boolean speak = sessVoice.isEmpty() ? speakReplies : "On".equals(sessVoice);
+      echo(assistantEcho, assistantEchoText.toString(), FG, 4000);
+      if (!speak || spoken.isEmpty()) setVoiceState(0);
+      if (speak && !spoken.isEmpty()) {
+        String speaker = sessPersonalityName.isEmpty() ? assistantName : sessPersonalityName;
+        double pitch = sessPitch > 0 ? sessPitch : personaPitch;
+        double rate = sessRate > 0 ? sessRate : personaRate;
+        runOnUiThread(() -> {
+          jarvisStatus.setText(speaker + ": " + spoken);
+          if (tts != null) {
+            tts.setPitch((float) pitch);
+            tts.setSpeechRate((float) rate);
+            speakReply(spoken);
+          } else {
+            setVoiceState(0);
+          }
+        });
+      }
+      return true;
+    }
+    return "error".equals(event);
   }
 
   /**
@@ -2435,6 +2762,24 @@ public class MainActivity extends Activity {
       if (sessionId.isEmpty()) {
         newSession();
         if (sessionId.isEmpty()) return;
+      }
+      if (nativeMode) {  // run the turn right here; same events, same rendering
+        counted = true;
+        streams++;
+        runOnUiThread(() -> {
+          sendButton.setEnabled(true);
+          sendMode(true);
+        });
+        final TextView promotedN = promoteBubble;
+        promoteBubble = null;
+        final String shownN = text;
+        if (promotedN == null) runOnUiThread(() -> userBubble(shownN));
+        showThinking();
+        final StringBuilder replyN = new StringBuilder();
+        assistantEchoText.setLength(0);
+        String effort = sessEffort.isEmpty() || "default".equals(sessEffort) ? "" : sessEffort;
+        NativeEngine.prompt(sessionId, styled, sessModel, effort, nativeCallback(replyN));
+        return;
       }
       HttpURLConnection c = open("/session/" + sessionId + "/message", "POST");
       JSONObject req = new JSONObject().put("text", styled);
@@ -2688,6 +3033,7 @@ public class MainActivity extends Activity {
     transcript.addView(t, lp);
     lastView = null;
     scrollToEnd();
+    if (streams > 0) showThinking();  // the tool runs, then the model thinks again
   }
 
   private TextView chip(String text, View.OnClickListener click) {
@@ -2734,9 +3080,10 @@ public class MainActivity extends Activity {
   private void setConn(int state) {
     connState = state;
     runOnUiThread(() -> {
-      String host = (reqUrl.isEmpty() ? base() : reqUrl).replaceFirst("^https?://", "");
-      String word = state == 1 ? "Server" : state == 2 ? "Server unreachable" : "Server";
-      int dot = state == 1 ? GREEN : state == 2 ? RED : MUTED;
+      String host = nativeMode ? "beta" : (reqUrl.isEmpty() ? base() : reqUrl).replaceFirst("^https?://", "");
+      String word = nativeMode ? (state == 2 ? "This phone \u00B7 not set up" : "This phone")
+          : state == 1 ? "Server" : state == 2 ? "Server unreachable" : "Server";
+      int dot = nativeMode ? (state == 2 ? AMBER : CYAN) : state == 1 ? GREEN : state == 2 ? RED : MUTED;
       for (TextView t : new TextView[] {connView, drawerConn}) {
         if (t == null) continue;
         SpannableStringBuilder sb = new SpannableStringBuilder("\u25CF ");
@@ -2780,24 +3127,28 @@ public class MainActivity extends Activity {
 
   // ---- thinking indicator -----------------------------------------------------
 
+  /** A spinner and "Thinking…" at the bottom of the chat while a turn runs and nothing is streaming. */
   private void showThinking() {
     runOnUiThread(() -> {
       if (thinkingView != null) return;
+      LinearLayout row = new LinearLayout(this);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      row.setGravity(Gravity.CENTER_VERTICAL);
+      row.setContentDescription("Thinking");
+      android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
+      spin.setIndeterminate(true);
+      spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(CYAN));
+      row.addView(spin, new LinearLayout.LayoutParams(dp(20), dp(20)));
       TextView t = new TextView(this);
-      t.setText("\u25CF  \u25CF  \u25CF");
-      t.setTextColor(CYAN);
-      t.setTextSize(11);
-      t.setContentDescription("Thinking");
+      t.setText("Thinking\u2026");
+      t.setTextColor(MUTED);
+      t.setTextSize(13.5f);
+      t.setPadding(dp(10), 0, 0, 0);
+      row.addView(t);
       LinearLayout.LayoutParams lp = matchWrap(0);
       lp.topMargin = dp(14);
-      transcript.addView(t, lp);
-      android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(t, "alpha", 1f, 0.25f);
-      a.setDuration(650);
-      a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-      a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-      a.start();
-      t.setTag(a);
-      thinkingView = t;
+      transcript.addView(row, lp);
+      thinkingView = row;
       lastView = null;
       scrollToEnd();
     });
@@ -2806,8 +3157,6 @@ public class MainActivity extends Activity {
   /** Called on the UI thread before anything is drawn into the transcript. */
   private void hideThinking() {
     if (thinkingView == null) return;
-    Object a = thinkingView.getTag();
-    if (a instanceof android.animation.Animator) ((android.animation.Animator) a).cancel();
     transcript.removeView(thinkingView);
     thinkingView = null;
   }
@@ -2846,6 +3195,7 @@ public class MainActivity extends Activity {
   /** Undo the newest prompt on the server (files too), then put it back to edit, or send it again. */
   private void rewind(boolean edit) {
     if (streams > 0 || busyElsewhere) { status("wait for the reply to finish, or tap Stop"); return; }
+    if (nativeMode) { status("edit and retry come to phone chats soon"); return; }
     capture();
     io.execute(() -> {
       try {
