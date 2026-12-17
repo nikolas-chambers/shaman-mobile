@@ -9,8 +9,10 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
 ## Works today (Android)
 
 - Pair by scanning the `shaman serve --pair=app` QR code, or by typing the URL and token.
-- Chat: streamed replies with light markdown, tool calls as cards, a thinking indicator,
-  Stop, and a queue for messages sent while a reply runs. Long-press to copy, or to edit and
+- Chat: streamed replies with light markdown, tool calls as cards, a thinking spinner, and a
+  Claude-style composer (two-line box; + for model, effort, agent and chat settings; mic;
+  Stop while a reply runs, including one already running when you open the chat). Messages
+  sent while a reply runs are queued. Reopening a chat lands at the bottom, or where you were. Long-press to copy, or to edit and
   resend / retry your last message (the server rolls back that turn, files included).
 - Permission requests answered inline (Allow once / Always / Deny); question prompts.
 - Recents in the drawer (long-press a chat to rename or delete it); per-chat model, effort,
@@ -26,7 +28,8 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
   through Android's own stack (`native/android/shaman_http_jni.cpp`); MCP sign-in is not
   available there yet.
 
-Not built yet: iOS, push notifications, edit/retry for phone chats.
+Not built yet: iOS, push notifications, edit/retry for phone chats, photos in chat (next),
+then Claude Code and opencode as agents through `shaman serve`.
 
 ## Three modes
 
