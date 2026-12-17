@@ -36,14 +36,19 @@ import java.util.concurrent.Executors;
  * with a native-core readout. Gradle-free build, see build-apk.sh.
  */
 public class MainActivity extends Activity {
-  private static final int BG = 0xFF05070A, PANEL = 0xFF0C1117, PANEL2 = 0xFF121A22, LINE = 0xFF17222C,
-      FG = 0xFFE8F3F6, MUTED = 0xFF8AA0AB, CYAN = 0xFF22E4F0, DARK = 0xFF021014, AMBER = 0xFFFFB74D,
-      RED = 0xFFEF6B6B, GREEN = 0xFF6FD98A;
+  // Neutral dark surfaces with one accent. CYAN is the accent role (kept name), DARK is text on it.
+  private static final int BG = 0xFF141416, PANEL = 0xFF1B1B1E, PANEL2 = 0xFF232327, LINE = 0xFF2E2E33,
+      FG = 0xFFECECEE, MUTED = 0xFF8E8E96, CYAN = 0xFF5CCFDA, DARK = 0xFF0C1B1D, AMBER = 0xFFE9B062,
+      RED = 0xFFE5746F, GREEN = 0xFF7BCB8F, CODE_BG = 0xFF2A2A2F;
 
   private static java.io.File logFile;
   private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(3);  // a stream must not block later calls
   private EditText urlField, tokenField, promptField;
-  private TextView output, sessionLabel, sessionSettings, nativeView, nativeCatalog, jarvisStatus, sectionTitle, connectStatus, assistantPill;
+  private LinearLayout transcript;   // one view per message: user bubbles, reply text, muted notes
+  private TextView lastView;          // the view the next append() of the same color extends
+  private int lastColor;
+  private final StringBuilder lastRaw = new StringBuilder();
+  private TextView sessionLabel, sessionSettings, nativeView, nativeCatalog, jarvisStatus, sectionTitle, connectStatus, assistantPill;
   private LinearLayout sessionsBox, sessionPanel, connectPanel, nativePanel, jarvisPanel, settingsPanel, aboutPanel, drawer;
   private ScrollView transcriptScroll;
   private Button listButton, newButton, sendButton;
@@ -143,7 +148,7 @@ public class MainActivity extends Activity {
     TextView burger = new TextView(this);
     burger.setText("\u2630");  // hamburger
     burger.setTextSize(22);
-    burger.setTextColor(CYAN);
+    burger.setTextColor(FG);
     burger.setPadding(dp(2), dp(4), dp(14), dp(4));
     burger.setOnClickListener(v -> toggleDrawer());
     header.addView(burger);
@@ -157,11 +162,11 @@ public class MainActivity extends Activity {
     nativeView.setTextSize(11);
     nativeView.setGravity(Gravity.CENTER);
     nativeView.setPadding(dp(10), dp(4), dp(10), dp(4));
-    nativeView.setBackground(box(0xFF082F36, CYAN, 999));
+    nativeView.setBackground(box(PANEL2, 0, 999));
     try {
       nativeView.setText("core " + NativeCore.version() + " · " + NativeCore.builtinProviders() + "p · "
           + NativeCore.mergedModels(curatedJson) + "m");
-      nativeView.setTextColor(CYAN);
+      nativeView.setTextColor(MUTED);
     } catch (Throwable t) {
       nativeView.setText("core unavailable");
       nativeView.setTextColor(RED);
@@ -171,8 +176,8 @@ public class MainActivity extends Activity {
     assistantPill.setTextSize(11);
     assistantPill.setGravity(Gravity.CENTER);
     assistantPill.setPadding(dp(10), dp(4), dp(10), dp(4));
-    assistantPill.setBackground(box(0xFF082F36, CYAN, 999));
-    assistantPill.setTextColor(CYAN);
+    assistantPill.setBackground(box(PANEL2, 0, 999));
+    assistantPill.setTextColor(FG);
     LinearLayout rightColumn = new LinearLayout(this);
     rightColumn.setOrientation(LinearLayout.VERTICAL);
     rightColumn.setGravity(Gravity.END);
@@ -197,7 +202,7 @@ public class MainActivity extends Activity {
     TextView gear = new TextView(this);
     gear.setText("\u2699");
     gear.setTextSize(20);
-    gear.setTextColor(CYAN);
+    gear.setTextColor(MUTED);
     gear.setPadding(dp(10), dp(2), dp(2), dp(2));
     gear.setOnClickListener(v -> sessionSettingsDialog());
     sessionHeader.addView(gear);
@@ -206,23 +211,39 @@ public class MainActivity extends Activity {
     sessionPanel.addView(sessionSettings, matchWrap(dp(6)));
 
     transcriptScroll = new ScrollView(this);
-    output = new TextView(this);
-    output.setTextColor(FG);
-    output.setTypeface(Typeface.MONOSPACE);
-    output.setTextSize(13.5f);
-    output.setTextIsSelectable(true);
-    output.setPadding(dp(12), dp(12), dp(12), dp(12));
-    output.setBackground(box(PANEL, LINE, 12));
-    transcriptScroll.addView(output);
+    transcript = new LinearLayout(this);
+    transcript.setOrientation(LinearLayout.VERTICAL);
+    transcript.setPadding(dp(2), dp(8), dp(2), dp(12));
+    transcriptScroll.addView(transcript);
     LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
     tlp.bottomMargin = dp(10);
     sessionPanel.addView(transcriptScroll, tlp);
 
-    promptField = field("message to send");
-    sessionPanel.addView(promptField, matchWrap(dp(8)));
-    Button send = button("Send", true);
+    promptField = field("Message shaman");
+    promptField.setBackground(null);
+    promptField.setMaxLines(6);
+    promptField.setPadding(dp(16), dp(12), dp(8), dp(12));
+    LinearLayout composer = new LinearLayout(this);
+    composer.setOrientation(LinearLayout.HORIZONTAL);
+    composer.setGravity(Gravity.BOTTOM);
+    composer.setBackground(box(PANEL2, LINE, 24));
+    composer.setPadding(0, 0, dp(6), dp(6));
+    composer.addView(promptField, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    Button send = new Button(this);
+    send.setAllCaps(false);
+    send.setTextSize(18);
+    send.setTypeface(Typeface.DEFAULT_BOLD);
+    send.setPadding(0, 0, 0, 0);
+    send.setMinWidth(0);
+    send.setMinimumWidth(0);
+    send.setMinHeight(0);
+    send.setMinimumHeight(0);
+    send.setStateListAnimator(null);
+    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(40), dp(40));
+    composer.addView(send, slp);
     sendButton = send;
+    sendMode(false);
     send.setOnLongClickListener(v -> {
       capture();
       io.execute(this::abortSession);
@@ -241,7 +262,7 @@ public class MainActivity extends Activity {
       busy(sendButton, true);
       io.execute(() -> sendMessage(text));
     });
-    sessionPanel.addView(send, matchWrap(dp(4)));
+    sessionPanel.addView(composer, matchWrap(dp(4)));
 
     // ---- Connect panel ----
     connectPanel = new LinearLayout(this);
@@ -282,7 +303,7 @@ public class MainActivity extends Activity {
       status("listing sessions on " + reqUrl + "…");
       io.execute(this::listSessions);
     });
-    newButton = button("New session", true);
+    newButton = button("New session", false);
     newButton.setOnClickListener(v -> {
       capture();
       busy(newButton, true);
@@ -733,9 +754,9 @@ public class MainActivity extends Activity {
     e.setHint(hint);
     e.setHintTextColor(MUTED);
     e.setTextColor(FG);
-    e.setTextSize(14.5f);
-    e.setBackground(box(PANEL, LINE, 10));
-    e.setPadding(dp(12), dp(8), dp(12), dp(8));
+    e.setTextSize(15f);
+    e.setBackground(box(PANEL2, 0, 14));
+    e.setPadding(dp(14), dp(11), dp(14), dp(11));
     if (android.os.Build.VERSION.SDK_INT >= 26) {
       // keep Samsung Pass / Google autofill from offering to save server URLs and tokens
       e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -749,8 +770,9 @@ public class MainActivity extends Activity {
     b.setAllCaps(false);
     b.setTextSize(14.5f);
     b.setTextColor(primary ? DARK : FG);
-    b.setBackground(box(primary ? CYAN : PANEL2, primary ? 0 : LINE, 10));
-    b.setPadding(dp(14), dp(8), dp(14), dp(8));
+    b.setBackground(box(primary ? CYAN : PANEL2, 0, 22));
+    b.setPadding(dp(16), dp(10), dp(16), dp(10));
+    b.setStateListAnimator(null);  // flat: no elevation shadow
     return b;
   }
 
@@ -1810,7 +1832,7 @@ public class MainActivity extends Activity {
       streams = 0;
       runOnUiThread(() -> {
         sendButton.setEnabled(true);
-        sendButton.setText("Send");
+        sendMode(false);
       });
     }
   }
@@ -1821,7 +1843,7 @@ public class MainActivity extends Activity {
     runOnUiThread(() -> {
       sessionLabel.setText("no session · open the menu to pick one");
       sessionSettings.setText("model: default · thinking: default · agent: default");
-      output.setText("");
+      clearTranscript();
       append(why + "\n", AMBER);
     });
     status(why);
@@ -1840,7 +1862,7 @@ public class MainActivity extends Activity {
       if (code >= 400) { show("HTTP " + code + ": " + body); return; }
       JSONArray arr = new JSONArray(body);
       runOnUiThread(() -> {
-        output.setText("");
+        clearTranscript();
         for (int i = 0; i < arr.length(); i++) {
           JSONObject m = arr.optJSONObject(i);
           if (m == null) continue;
@@ -1851,7 +1873,7 @@ public class MainActivity extends Activity {
             String type = part.optString("type");
             if ("text".equals(type)) {
               String t = part.optString("text");
-              if ("user".equals(role)) append("\n› " + t + "\n", MUTED);
+              if ("user".equals(role)) userBubble(t);
               else append(t + "\n", FG);
             } else if ("tool_call".equals(type)) {
               append("» " + part.optString("name") + " " + part.optString("input") + "\n", MUTED);
@@ -1883,7 +1905,7 @@ public class MainActivity extends Activity {
       runOnUiThread(() -> {
         sessionLabel.setText("session · " + id);
         selectTab(0);
-        output.setText("");  // a new session starts with an empty window, not the old transcript
+        clearTranscript();  // a new session starts with an empty window, not the old transcript
         append("new session " + id + "\n", CYAN);
       });
       status("created " + id);
@@ -2008,7 +2030,7 @@ public class MainActivity extends Activity {
       int code = c.getResponseCode();
       if (code == 409) {
         busyElsewhere = true;
-        runOnUiThread(() -> sendButton.setText("Stop"));
+        runOnUiThread(() -> sendMode(true));
         show("This session is still working on the previous reply.\nTap Stop to abort it, or wait for it to finish.\n");
         return;
       }
@@ -2022,9 +2044,10 @@ public class MainActivity extends Activity {
       streams++;
       runOnUiThread(() -> {  // accepted: the button becomes Stop for this reply
         sendButton.setEnabled(true);
-        sendButton.setText("Stop");
+        sendMode(true);
       });
-      append("\n› " + text + "\n", MUTED);
+      final String shown = text;
+      runOnUiThread(() -> userBubble(shown));
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
       StringBuilder reply = new StringBuilder();
       assistantEchoText.setLength(0);
@@ -2046,7 +2069,7 @@ public class MainActivity extends Activity {
       if (counted) streams--;
       runOnUiThread(() -> {
         sendButton.setEnabled(true);  // busy() disabled it on tap; it must always come back
-        sendButton.setText(streams > 0 || busyElsewhere ? "Stop" : "Send");
+        sendMode(streams > 0 || busyElsewhere);
       });
       if (voiceState == 2) setVoiceState(0);
     }
@@ -2054,20 +2077,84 @@ public class MainActivity extends Activity {
 
   // ---- transcript output ------------------------------------------------------
 
+  /**
+   * Add text to the transcript. Reply text (FG) streams into one readable markdown block; any other
+   * color is a small note (tool calls, status). Consecutive appends of one color extend the same view.
+   */
   private void append(String text, int color) {
     runOnUiThread(() -> {
-      SpannableStringBuilder sb = new SpannableStringBuilder(output.getText());
-      int start = sb.length();
-      sb.append(text);
-      sb.setSpan(new ForegroundColorSpan(color), start, sb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-      output.setText(sb);
-      transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));
+      if (lastView == null || lastColor != color) {
+        if (text.trim().isEmpty()) return;  // a bare newline between blocks: spacing does that job
+        TextView t = new TextView(this);
+        t.setTextIsSelectable(true);
+        if (color == FG) {
+          t.setTextColor(FG);
+          t.setTextSize(15.5f);
+          t.setLineSpacing(0, 1.25f);
+        } else {
+          t.setTextColor(color);
+          t.setTextSize(12.5f);
+          t.setTypeface(Typeface.MONOSPACE);
+        }
+        LinearLayout.LayoutParams lp = matchWrap(0);
+        lp.topMargin = dp(color == FG ? 10 : 6);
+        transcript.addView(t, lp);
+        lastView = t;
+        lastColor = color;
+        lastRaw.setLength(0);
+      }
+      lastRaw.append(text);
+      String raw = lastRaw.toString().replaceAll("^\\s+|\\s+$", "");
+      lastView.setText(color == FG ? Md.render(raw, CODE_BG) : raw);
+      scrollToEnd();
     });
+  }
+
+  /** Your message, right-aligned in a bubble. The style-guidance prefix the app adds is hidden. */
+  private void userBubble(String text) {
+    String t = text;
+    if (t.startsWith("Style guidance for your reply: ")) {
+      int cut = t.indexOf("\n\n");
+      if (cut > 0) t = t.substring(cut + 2);
+    }
+    TextView b = new TextView(this);
+    b.setText(t.trim());
+    b.setTextColor(FG);
+    b.setTextSize(15.5f);
+    b.setLineSpacing(0, 1.2f);
+    b.setTextIsSelectable(true);
+    b.setPadding(dp(14), dp(10), dp(14), dp(10));
+    b.setBackground(box(PANEL2, 0, 18));
+    b.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78));
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    lp.gravity = Gravity.END;
+    lp.topMargin = dp(16);
+    transcript.addView(b, lp);
+    lastView = null;
+    scrollToEnd();
+  }
+
+  private void clearTranscript() {
+    transcript.removeAllViews();
+    lastView = null;
+  }
+
+  private void scrollToEnd() {
+    transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));
+  }
+
+  /** The composer's round button: send (arrow) or stop (square) while a reply runs. */
+  private void sendMode(boolean stop) {
+    sendButton.setText(stop ? "\u25A0" : "\u2191");
+    sendButton.setTextColor(stop ? FG : DARK);
+    sendButton.setBackground(box(stop ? LINE : CYAN, 0, 999));
+    sendButton.setContentDescription(stop ? "Stop" : "Send");
   }
 
   private void show(String s) {
     runOnUiThread(() -> {
-      output.setText("");
+      clearTranscript();
       append(s + "\n", MUTED);
     });
   }
