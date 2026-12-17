@@ -12,8 +12,9 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
 - Chat: streamed replies with light markdown, tool calls as cards, a thinking spinner, and a
   Claude-style composer (two-line box; + for model, effort, agent and chat settings; mic;
   Stop while a reply runs, including one already running when you open the chat). Messages
-  sent while a reply runs are queued. Reopening a chat lands at the bottom, or where you were. Long-press to copy, or to edit and
-  resend / retry your last message (the server rolls back that turn, files included).
+  sent while a reply runs are queued. Reopening a chat lands at the bottom, or where you were.
+  Long-press a message to copy it, or to edit and resend / retry your last one (the server
+  rolls back that turn, files included).
 - Permission requests answered inline (Allow once / Always / Deny); question prompts.
 - Recents in the drawer (long-press a chat to rename or delete it); per-chat model, effort,
   agent and personality chips.
@@ -87,6 +88,12 @@ pair-links with documented notification/review gaps. Shaman's opening:
   shell later, alongside the existing `shaman web` and `shaman-desktop` WebView
   front ends. The responsive web UI served by `shaman serve` remains the
   universal fallback.
+- **Native shaman** (`native/android/`): all of shaman-cli's C++ core, cross-compiled into
+  `libshaman_jni.so`, minus the parts that need curl or OpenSSL. `shaman_http_jni.cpp`
+  implements shaman's HTTP over `NativeHttp.java`; `shaman_engine.cpp` runs turns and
+  sends the same events as `shaman serve`, so `MainActivity.onEvent` draws both.
+- Build: `android/build-apk.sh` (no Gradle). The native part builds incrementally in
+  `android/build-native/`; set `JOBS` to change parallelism (default 2).
 - Credentials (pairing token, API keys) only in iOS Keychain / Android Keystore,
   excluded from backups (done on Android); biometric gating is planned.
 - Pairing: `shaman://connect?url=&token=&name=` QR from `shaman --pair=app` is a
