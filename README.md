@@ -12,7 +12,7 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
 - Sessions: stream replies, Send/Stop, permission and question prompts, per-session model,
   effort, agent and personality.
 - A native model catalog (shaman's C++ core plus the curated model DB).
-- An alpha voice assistant: push-to-talk or wake word, spoken replies, and a floating bubble.
+- An alpha voice assistant: push-to-talk or wake word, spoken replies (pick a voice and pitch in Settings), and a floating bubble.
 - The token is encrypted with an Android Keystore key and excluded from backups.
 
 Not built yet: iOS, resume/replay after a dropped connection, push notifications, an offline

@@ -229,6 +229,11 @@ public class MainActivity extends Activity {
       return true;
     });
     send.setOnClickListener(v -> {
+      if (streams > 0 || busyElsewhere) {  // the button reads "Stop" while a reply is running
+        capture();
+        io.execute(this::abortSession);
+        return;
+      }
       String text = promptField.getText().toString().trim();
       if (text.isEmpty()) return;
       capture();
@@ -1803,7 +1808,10 @@ public class MainActivity extends Activity {
     } finally {
       busyElsewhere = false;
       streams = 0;
-      runOnUiThread(() -> sendButton.setText("Send"));
+      runOnUiThread(() -> {
+        sendButton.setEnabled(true);
+        sendButton.setText("Send");
+      });
     }
   }
 
@@ -1875,6 +1883,7 @@ public class MainActivity extends Activity {
       runOnUiThread(() -> {
         sessionLabel.setText("session · " + id);
         selectTab(0);
+        output.setText("");  // a new session starts with an empty window, not the old transcript
         append("new session " + id + "\n", CYAN);
       });
       status("created " + id);
@@ -1893,8 +1902,9 @@ public class MainActivity extends Activity {
    * ended first (connection lost). With session set, other sessions' events (/event) are skipped.
    */
   private boolean pump(BufferedReader r, StringBuilder reply, String session) throws Exception {
-    String event = "";
+    String event = "", mine = sessionId;
     for (String line; (line = r.readLine()) != null; ) {
+      if (!mine.equals(sessionId)) return true;  // user switched/started a session: stop drawing this one
       if (line.startsWith("event: ")) { event = line.substring(7).trim(); continue; }
       if (!line.startsWith("data: ")) continue;
       JSONObject d = new JSONObject(line.substring(6));
@@ -2010,6 +2020,10 @@ public class MainActivity extends Activity {
       if (code >= 400) { show("HTTP " + code + ": " + readAll(c.getErrorStream())); return; }
       counted = true;
       streams++;
+      runOnUiThread(() -> {  // accepted: the button becomes Stop for this reply
+        sendButton.setEnabled(true);
+        sendButton.setText("Stop");
+      });
       append("\n› " + text + "\n", MUTED);
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()));
       StringBuilder reply = new StringBuilder();
@@ -2030,7 +2044,10 @@ public class MainActivity extends Activity {
       show("error: " + e);
     } finally {
       if (counted) streams--;
-      runOnUiThread(() -> sendButton.setText(streams > 0 || busyElsewhere ? "Stop" : "Send"));
+      runOnUiThread(() -> {
+        sendButton.setEnabled(true);  // busy() disabled it on tap; it must always come back
+        sendButton.setText(streams > 0 || busyElsewhere ? "Stop" : "Send");
+      });
       if (voiceState == 2) setVoiceState(0);
     }
   }
