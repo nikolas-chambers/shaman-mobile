@@ -44,6 +44,9 @@ public class MainActivity extends Activity {
   private static java.io.File logFile;
   private final java.util.concurrent.ExecutorService io = Executors.newFixedThreadPool(3);  // a stream must not block later calls
   private EditText urlField, tokenField, promptField;
+  private View thinkingView;          // "thinking" dots until the first words or tool call
+  private TextView jumpButton;         // "jump to latest" when scrolled up
+  private TextView lastUserBubble;     // the newest prompt: long-press offers edit / retry
   private LinearLayout queueBox;     // messages typed while a reply runs, sent in order when it ends
   private final java.util.ArrayDeque<Object[]> queued = new java.util.ArrayDeque<>();  // {text, bubble}
   private volatile TextView promoteBubble;  // the queued bubble the next sendMessage() promotes
@@ -234,7 +237,24 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
     tlp.bottomMargin = dp(10);
-    sessionPanel.addView(transcriptScroll, tlp);
+    FrameLayout transcriptFrame = new FrameLayout(this);
+    transcriptFrame.addView(transcriptScroll, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    jumpButton = new TextView(this);
+    jumpButton.setText("\u2193");
+    jumpButton.setTextSize(17);
+    jumpButton.setTextColor(FG);
+    jumpButton.setGravity(Gravity.CENTER);
+    jumpButton.setContentDescription("Jump to latest");
+    jumpButton.setElevation(dp(6));
+    pressable(jumpButton, box(PANEL2, LINE, 999));
+    jumpButton.setVisibility(View.GONE);
+    jumpButton.setOnClickListener(v -> transcriptScroll.fullScroll(View.FOCUS_DOWN));
+    FrameLayout.LayoutParams jlp = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+    jlp.bottomMargin = dp(10);
+    transcriptFrame.addView(jumpButton, jlp);
+    transcriptScroll.setOnScrollChangeListener((v, x, y, ox, oy) -> jumpButton.setVisibility(atBottom() ? View.GONE : View.VISIBLE));
+    sessionPanel.addView(transcriptFrame, tlp);
 
     promptField = field("Message shaman");
     promptField.setBackground(null);
@@ -294,6 +314,8 @@ public class MainActivity extends Activity {
     send.setOnClickListener(v -> {
       String text = promptField.getText().toString().trim();
       if (text.isEmpty()) return;
+      v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+      transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));  // your own message: go to it
       capture();
       promptField.setText("");
       if (streams > 0 || busyElsewhere) {  // busy: queue it, send when the reply ends
@@ -2089,15 +2111,47 @@ public class MainActivity extends Activity {
     });
   }
 
+  /** A permission request as a card in the chat, answered in place. */
   private void askPermission(String id, String title) {
-    runOnUiThread(() -> new android.app.AlertDialog.Builder(this)
-        .setTitle("Permission")
-        .setMessage(title)
-        .setPositiveButton("Allow once", (d, w) -> answerPermission(id, "once"))
-        .setNeutralButton("Always", (d, w) -> answerPermission(id, "always"))
-        .setNegativeButton("Deny", (d, w) -> answerPermission(id, "reject"))
-        .setCancelable(false)
-        .show());
+    runOnUiThread(() -> {
+      dropEmptyState();
+      hideThinking();
+      LinearLayout c = card();
+      c.setBackground(box(PANEL, AMBER, 16));
+      TextView head = sectionHeader("PERMISSION");
+      head.setTextColor(AMBER);
+      head.setPadding(0, 0, 0, dp(4));
+      c.addView(head);
+      TextView what = new TextView(this);
+      what.setText(title);
+      what.setTextColor(FG);
+      what.setTextSize(14.5f);
+      what.setPadding(0, 0, 0, dp(10));
+      c.addView(what);
+      LinearLayout row = new LinearLayout(this);
+      row.setOrientation(LinearLayout.HORIZONTAL);
+      String[][] choices = {{"Allow once", "once"}, {"Always", "always"}, {"Deny", "reject"}};
+      for (String[] ch : choices) {
+        Button b = button(ch[0], ch[1].equals("once"));
+        b.setOnClickListener(v -> {
+          v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+          answerPermission(id, ch[1]);
+          c.removeView(row);
+          head.setText(ch[1].equals("reject") ? "DENIED" : ch[1].equals("always") ? "ALWAYS ALLOWED" : "ALLOWED ONCE");
+          head.setTextColor(ch[1].equals("reject") ? RED : GREEN);
+          c.setBackground(box(PANEL, LINE, 16));
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        lp.rightMargin = dp(6);
+        row.addView(b, lp);
+      }
+      c.addView(row);
+      LinearLayout.LayoutParams lp = matchWrap(0);
+      lp.topMargin = dp(10);
+      transcript.addView(c, lp);
+      lastView = null;
+      transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));  // always show a request
+    });
   }
 
   /** The agent's question tool: pick option(s), or type an answer when it offers none. Skip sends "". */
@@ -2305,7 +2359,6 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> toolCard(name, input));
       }
       else if ("permission".equals(event)) {
-        append("\n[permission] " + d.optString("title") + "\n", AMBER);
         askPermission(d.optString("id"), d.optString("title"));
       }
       else if ("question".equals(event)) {
@@ -2407,6 +2460,7 @@ public class MainActivity extends Activity {
       counted = true;
       streams++;
       setConn(1);
+      showThinking();
       runOnUiThread(() -> {  // accepted: the button becomes Stop for this reply
         sendButton.setEnabled(true);
         sendMode(true);
@@ -2434,6 +2488,7 @@ public class MainActivity extends Activity {
       show("error: " + e);
     } finally {
       if (counted) streams--;
+      runOnUiThread(this::hideThinking);
       runOnUiThread(() -> {
         sendButton.setEnabled(true);  // busy() disabled it on tap; it must always come back
         sendMode(streams > 0 || busyElsewhere);
@@ -2454,9 +2509,13 @@ public class MainActivity extends Activity {
       if (lastView == null || lastColor != color) {
         if (text.trim().isEmpty()) return;  // a bare newline between blocks: spacing does that job
         dropEmptyState();
+        hideThinking();
         TextView t = new TextView(this);
-        t.setTextIsSelectable(true);
         if (color == FG) {
+          t.setOnLongClickListener(v -> {
+            messageMenu(v, t.getText().toString(), false);
+            return true;
+          });
           t.setTextColor(FG);
           t.setTextSize(15.5f);
           t.setLineSpacing(0, 1.25f);
@@ -2487,7 +2546,9 @@ public class MainActivity extends Activity {
       if (cut > 0) t = t.substring(cut + 2);
     }
     dropEmptyState();
+    hideThinking();
     TextView b = makeBubble(t);
+    lastUserBubble = b;
     transcript.addView(b, bubbleParams());
     lastView = null;
     scrollToEnd();
@@ -2507,7 +2568,11 @@ public class MainActivity extends Activity {
     b.setTextColor(FG);
     b.setTextSize(15.5f);
     b.setLineSpacing(0, 1.2f);
-    b.setTextIsSelectable(true);
+    String plain = t.trim();
+    b.setOnLongClickListener(v -> {
+      messageMenu(v, plain, true);
+      return true;
+    });
     b.setPadding(dp(14), dp(10), dp(14), dp(10));
     b.setBackground(box(PANEL2, 0, 18));
     b.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.78));
@@ -2525,6 +2590,7 @@ public class MainActivity extends Activity {
     v.setOnTouchListener((view, e) -> {
       switch (e.getActionMasked()) {
         case android.view.MotionEvent.ACTION_DOWN:
+          view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
           view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(140)
               .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
           break;
@@ -2596,6 +2662,7 @@ public class MainActivity extends Activity {
   /** A tool call as a slim card: the tool in accent, its main argument muted. */
   private void toolCard(String name, String input) {
     dropEmptyState();
+    hideThinking();
     String detail = input;
     try {  // show the argument that says what happened, not the whole JSON
       JSONObject in = new JSONObject(input);
@@ -2697,8 +2764,117 @@ public class MainActivity extends Activity {
     if (drawer != null && drawer.getVisibility() == View.VISIBLE) closeDrawer();
   }
 
+  /** Follow new output only if the reader is already at the bottom; otherwise leave them be. */
   private void scrollToEnd() {
+    if (!atBottom()) {
+      jumpButton.setVisibility(View.VISIBLE);
+      return;
+    }
     transcriptScroll.post(() -> transcriptScroll.fullScroll(View.FOCUS_DOWN));
+  }
+
+  private boolean atBottom() {
+    View body = transcriptScroll.getChildAt(0);
+    return body == null || body.getBottom() - (transcriptScroll.getHeight() + transcriptScroll.getScrollY()) < dp(120);
+  }
+
+  // ---- thinking indicator -----------------------------------------------------
+
+  private void showThinking() {
+    runOnUiThread(() -> {
+      if (thinkingView != null) return;
+      TextView t = new TextView(this);
+      t.setText("\u25CF  \u25CF  \u25CF");
+      t.setTextColor(CYAN);
+      t.setTextSize(11);
+      t.setContentDescription("Thinking");
+      LinearLayout.LayoutParams lp = matchWrap(0);
+      lp.topMargin = dp(14);
+      transcript.addView(t, lp);
+      android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(t, "alpha", 1f, 0.25f);
+      a.setDuration(650);
+      a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+      a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+      a.start();
+      t.setTag(a);
+      thinkingView = t;
+      lastView = null;
+      scrollToEnd();
+    });
+  }
+
+  /** Called on the UI thread before anything is drawn into the transcript. */
+  private void hideThinking() {
+    if (thinkingView == null) return;
+    Object a = thinkingView.getTag();
+    if (a instanceof android.animation.Animator) ((android.animation.Animator) a).cancel();
+    transcript.removeView(thinkingView);
+    thinkingView = null;
+  }
+
+  // ---- message actions ----------------------------------------------------------
+
+  private void copy(String text) {
+    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("shaman", text));
+    status("copied");
+  }
+
+  /** Long-press menu for a reply or a prompt; the newest prompt can also be edited or retried. */
+  private void messageMenu(View v, String text, boolean mine) {
+    v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    boolean last = mine && v == lastUserBubble;
+    java.util.List<String> items = new java.util.ArrayList<>(java.util.Arrays.asList("Copy", "Select text"));
+    if (last) { items.add("Edit and resend"); items.add("Retry"); }
+    new android.app.AlertDialog.Builder(this)
+        .setItems(items.toArray(new String[0]), (d, w) -> {
+          String pick = items.get(w);
+          if (pick.equals("Copy")) copy(text);
+          else if (pick.equals("Select text")) {
+            TextView sel = new TextView(this);
+            sel.setText(text);
+            sel.setTextIsSelectable(true);
+            sel.setTextColor(FG);
+            sel.setPadding(dp(20), dp(16), dp(20), dp(8));
+            ScrollView sv = new ScrollView(this);
+            sv.addView(sel);
+            new android.app.AlertDialog.Builder(this).setView(sv).setPositiveButton("Done", null).show();
+          } else rewind(pick.startsWith("Edit"));
+        }).show();
+  }
+
+  /** Undo the newest prompt on the server (files too), then put it back to edit, or send it again. */
+  private void rewind(boolean edit) {
+    if (streams > 0 || busyElsewhere) { status("wait for the reply to finish, or tap Stop"); return; }
+    capture();
+    io.execute(() -> {
+      try {
+        HttpURLConnection t = open("/session/" + sessionId + "/turns", "GET");
+        JSONArray turns = new JSONArray(readAll(t.getInputStream()));
+        if (turns.length() == 0) { status("nothing to undo"); return; }
+        int turn = turns.getJSONObject(turns.length() - 1).optInt("turn");
+        HttpURLConnection c = open("/session/" + sessionId + "/revert", "POST");
+        try (OutputStream out = c.getOutputStream()) {
+          out.write(new JSONObject().put("turn", turn).toString().getBytes());
+        }
+        int code = c.getResponseCode();
+        String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
+        if (code >= 400) { status("could not undo: " + body); return; }
+        String text = new JSONObject(body).optString("text");
+        if (text.startsWith("Style guidance for your reply: ") && text.contains("\n\n"))
+          text = text.substring(text.indexOf("\n\n") + 2);
+        loadHistory();
+        final String prompt = text;
+        if (edit) runOnUiThread(() -> {
+          promptField.setText(prompt);
+          promptField.setSelection(prompt.length());
+          promptField.requestFocus();
+        });
+        else sendMessage(prompt);
+      } catch (Exception e) {
+        status("undo error: " + e.getMessage());
+      }
+    });
   }
 
   /** The composer's round button: send (arrow) or stop (square) while a reply runs. */
@@ -2738,6 +2914,8 @@ public class MainActivity extends Activity {
       b.setOnClickListener(null);
       b.setAlpha(1f);
       dropEmptyState();
+      lastUserBubble = b;
+      b.setOnClickListener(null);
       transcript.addView(b, bubbleParams());
       lastView = null;
       promoteBubble = b;

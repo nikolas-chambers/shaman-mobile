@@ -9,14 +9,18 @@ Status: **pre-alpha, Android only.** The rest of this page is the plan; this is 
 ## Works today (Android)
 
 - Pair by scanning the `shaman serve --pair=app` QR code, or by typing the URL and token.
-- Sessions: stream replies, Send/Stop, permission and question prompts, per-session model,
-  effort, agent and personality.
-- A native model catalog (shaman's C++ core plus the curated model DB).
+- Chat: streamed replies with light markdown, tool calls as cards, a thinking indicator,
+  Stop, and a queue for messages sent while a reply runs. Long-press to copy, or to edit and
+  resend / retry your last message (the server rolls back that turn, files included).
+- Permission requests answered inline (Allow once / Always / Deny); question prompts.
+- Recents in the drawer; per-chat model, effort, agent and personality chips.
+- If a stream drops, the app follows the reply on `/event` until it ends.
+- A searchable native model catalog (shaman's C++ core plus the curated model DB).
 - An alpha voice assistant: push-to-talk or wake word, spoken replies (pick a voice and pitch in Settings), and a floating bubble.
 - The token is encrypted with an Android Keystore key and excluded from backups.
 
-Not built yet: iOS, resume/replay after a dropped connection, push notifications, an offline
-queue, direct API-key chat, and running the agent on-device in Termux.
+Not built yet: iOS, push notifications, and native shaman (the agent running in the app with
+your own API keys, no server); native is next.
 
 ## Three modes
 
