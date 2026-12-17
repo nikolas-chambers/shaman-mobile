@@ -651,7 +651,7 @@ public class MainActivity extends Activity {
   protected void onPause() {
     // Hand the mic to the bubble now, while still visible: Android 14+ won't let it start
     // listening once the app is in the background.
-    tellBubble("resume");
+    if (!sessionId.isEmpty()) tellBubble("resume");
     muteListening(false);
     if (speech != null && listenMode == 1) {
       speech.cancel();
@@ -770,9 +770,8 @@ public class MainActivity extends Activity {
     b.setAllCaps(false);
     b.setTextSize(14.5f);
     b.setTextColor(primary ? DARK : FG);
-    b.setBackground(box(primary ? CYAN : PANEL2, 0, 22));
+    pressable(b, box(primary ? CYAN : PANEL2, 0, 22));
     b.setPadding(dp(16), dp(10), dp(16), dp(10));
-    b.setStateListAnimator(null);  // flat: no elevation shadow
     return b;
   }
 
@@ -1024,6 +1023,10 @@ public class MainActivity extends Activity {
   private void startWakeLoop() {
     if (!wakeMode || voiceState != 0 || speech == null) return;
     if (panels == null || panels[3].getVisibility() != View.VISIBLE) return;
+    if (sessionId.isEmpty()) {  // nothing to talk to: don't hold the mic open
+      jarvisStatus.setText("wake words start once a session is connected");
+      return;
+    }
     if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
         != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
     listenMode = 1;
@@ -1839,6 +1842,12 @@ public class MainActivity extends Activity {
 
   private void forgetSession(String why) {
     sessionId = "";
+    runOnUiThread(() -> {  // wake words need a session
+      if (speech != null && listenMode == 1) {
+        speech.cancel();
+        setVoiceState(0);
+      }
+    });
     getSharedPreferences("shaman", MODE_PRIVATE).edit().remove("session").apply();
     runOnUiThread(() -> {
       sessionLabel.setText("no session · open the menu to pick one");
@@ -2135,6 +2144,32 @@ public class MainActivity extends Activity {
     scrollToEnd();
   }
 
+  /**
+   * Touch feedback for custom-drawn buttons: a ripple over the shape plus a gentle press-in, eased
+   * so it reads as a press rather than a flicker (a plain drawable background shows no state at all).
+   */
+  private void pressable(View v, GradientDrawable shape) {
+    v.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(0x33FFFFFF), shape, null));
+    v.setStateListAnimator(null);  // flat: no elevation jump
+    v.setOnTouchListener((view, e) -> {
+      switch (e.getActionMasked()) {
+        case android.view.MotionEvent.ACTION_DOWN:
+          view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(140)
+              .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+          break;
+        case android.view.MotionEvent.ACTION_UP:
+        case android.view.MotionEvent.ACTION_CANCEL:
+          view.animate().scaleX(1f).scaleY(1f).setDuration(220)
+              .setInterpolator(new android.view.animation.OvershootInterpolator(1.6f)).start();
+          break;
+        default:
+          break;
+      }
+      return false;  // still a normal click/long-press
+    });
+  }
+
   private void clearTranscript() {
     transcript.removeAllViews();
     lastView = null;
@@ -2148,7 +2183,7 @@ public class MainActivity extends Activity {
   private void sendMode(boolean stop) {
     sendButton.setText(stop ? "\u25A0" : "\u2191");
     sendButton.setTextColor(stop ? FG : DARK);
-    sendButton.setBackground(box(stop ? LINE : CYAN, 0, 999));
+    pressable(sendButton, box(stop ? LINE : CYAN, 0, 999));
     sendButton.setContentDescription(stop ? "Stop" : "Send");
   }
 
