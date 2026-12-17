@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
   private boolean speakReplies = true;
   private TextView voiceToggleView;
   private TextToSpeech tts;
+  private TextView voicePickView, pitchView;
   // label, display name, style prompt, tts pitch, tts rate
   private static final String[][] PERSONALITIES = {
     {"Default", "Assistant", "", "1.0", "1.0"},
@@ -371,7 +372,26 @@ public class MainActivity extends Activity {
     testVoice.setOnClickListener(v -> {
       if (tts != null) tts.speak("Shaman here. Voice is working.", TextToSpeech.QUEUE_FLUSH, null, "test");
     });
-    settingsPanel.addView(testVoice, matchWrap(dp(14)));
+    settingsPanel.addView(testVoice, matchWrap(dp(8)));
+    voicePickView = new TextView(this);
+    voicePickView.setTextColor(CYAN);
+    voicePickView.setTextSize(15);
+    voicePickView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    voicePickView.setOnClickListener(v -> pickVoice());
+    settingsPanel.addView(voicePickView, matchWrap(dp(2)));
+    pitchView = new TextView(this);
+    pitchView.setTextColor(CYAN);
+    pitchView.setTextSize(15);
+    pitchView.setPadding(dp(2), dp(10), dp(2), dp(10));
+    pitchView.setOnClickListener(v -> {
+      android.content.SharedPreferences pp = getSharedPreferences("shaman", MODE_PRIVATE);
+      int next = (pp.getInt("tts_pitch", 1) + 1) % Voices.PITCHES.length;
+      pp.edit().putInt("tts_pitch", next).apply();
+      applyVoice();
+      if (tts != null) tts.speak("This is how I sound now.", TextToSpeech.QUEUE_FLUSH, null, "preview");
+    });
+    settingsPanel.addView(pitchView, matchWrap(dp(14)));
+    updateVoicePick();
     settingsPanel.addView(label("WAKE WORDS"), matchWrap(dp(6)));
     wakeToggleView = new TextView(this);
     wakeToggleView.setTextColor(CYAN);
@@ -533,6 +553,7 @@ public class MainActivity extends Activity {
     if (!sessionId.isEmpty() && autoReconnect) io.execute(this::loadHistory);
     tts = new TextToSpeech(this, status -> {
       if (status != TextToSpeech.SUCCESS) log("tts init failed: " + status);
+      else runOnUiThread(this::applyVoice);
     });
     tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
       // A reply is spoken in chunks; only the last ("…-end") returns to idle, or the wake loop
@@ -1284,6 +1305,95 @@ public class MainActivity extends Activity {
     if (!speakReplies && tts != null) tts.stop();
   }
 
+  // ---- Voice choice ----
+
+  /** Installed voices for the phone's language, labelled Female/Male/Voice N. */
+  private java.util.List<Voices.Choice> voiceChoices() {
+    java.util.List<String[]> raw = new java.util.ArrayList<>();
+    java.util.Set<android.speech.tts.Voice> all = null;
+    try { all = tts == null ? null : tts.getVoices(); } catch (RuntimeException e) { DebugLog.e("tts", "getVoices", e); }
+    if (all != null)
+      for (android.speech.tts.Voice v : all) {
+        if (v.getFeatures() != null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
+        raw.add(new String[] {v.getName(), v.getLocale().toLanguageTag(), v.isNetworkConnectionRequired() ? "online" : "local"});
+      }
+    return Voices.label(raw, java.util.Locale.getDefault().getLanguage());
+  }
+
+  private android.speech.tts.Voice findVoice(String name) {
+    try {
+      if (tts != null && tts.getVoices() != null)
+        for (android.speech.tts.Voice v : tts.getVoices()) if (v.getName().equals(name)) return v;
+    } catch (RuntimeException ignored) {}
+    return null;
+  }
+
+  /** Apply the saved voice and pitch; an uninstalled saved voice falls back to the engine default. */
+  private void applyVoice() {
+    if (tts == null) return;
+    android.content.SharedPreferences p = getSharedPreferences("shaman", MODE_PRIVATE);
+    android.speech.tts.Voice v = findVoice(p.getString("tts_voice", ""));
+    if (v != null) tts.setVoice(v);
+    tts.setPitch(Voices.PITCHES[Math.max(0, Math.min(Voices.PITCHES.length - 1, p.getInt("tts_pitch", 1)))]);
+    updateVoicePick();
+  }
+
+  private void updateVoicePick() {
+    android.content.SharedPreferences p = getSharedPreferences("shaman", MODE_PRIVATE);
+    String saved = p.getString("tts_voice", ""), label = "Default";
+    for (Voices.Choice c : saved.isEmpty() || tts == null ? java.util.Collections.<Voices.Choice>emptyList() : voiceChoices())
+      if (c.name.equals(saved)) label = c.label;
+    if (voicePickView != null) voicePickView.setText("\uD83D\uDDE3  Voice · " + label + "  \u25B8");
+    if (pitchView != null) pitchView.setText("\uD83C\uDFB5  Pitch · " + Voices.PITCH_NAMES[Math.max(0, Math.min(2, p.getInt("tts_pitch", 1)))]);
+  }
+
+  private void pickVoice() {
+    java.util.List<Voices.Choice> choices = voiceChoices();
+    if (choices.isEmpty()) {
+      new android.app.AlertDialog.Builder(this)
+          .setTitle("No voices found")
+          .setMessage("Your text-to-speech engine has no voices for this language yet. Install some, then come back.")
+          .setPositiveButton("Install voices", (d, w) -> installVoices())
+          .setNegativeButton("Cancel", null).show();
+      return;
+    }
+    String saved = getSharedPreferences("shaman", MODE_PRIVATE).getString("tts_voice", "");
+    String[] labels = new String[choices.size()];
+    int checked = -1;
+    for (int i = 0; i < labels.length; i++) {
+      labels[i] = choices.get(i).label;
+      if (choices.get(i).name.equals(saved)) checked = i;
+    }
+    final int[] pick = {checked};
+    new android.app.AlertDialog.Builder(this)
+        .setTitle("Voice")
+        .setSingleChoiceItems(labels, checked, (d, i) -> {  // preview on tap
+          pick[0] = i;
+          android.speech.tts.Voice v = findVoice(choices.get(i).name);
+          if (v != null && tts != null) {
+            tts.setVoice(v);
+            tts.speak("Hi, I'm " + assistantName + ".", TextToSpeech.QUEUE_FLUSH, null, "preview");
+          }
+        })
+        .setPositiveButton("Use", (d, w) -> {
+          if (pick[0] >= 0) getSharedPreferences("shaman", MODE_PRIVATE).edit().putString("tts_voice", choices.get(pick[0]).name).apply();
+          applyVoice();
+        })
+        .setNegativeButton("Cancel", (d, w) -> applyVoice())
+        .setNeutralButton("More voices", (d, w) -> { applyVoice(); installVoices(); })
+        .setOnCancelListener(d -> applyVoice())
+        .show();
+  }
+
+  /** The engine's own voice-data screen (Google TTS lists downloadable voices there). */
+  private void installVoices() {
+    try {
+      startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA));
+    } catch (RuntimeException e) {
+      try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); } catch (RuntimeException ignored) {}
+    }
+  }
+
   private void updateVoiceToggle() {
     if (voiceToggleView != null)
       voiceToggleView.setText(speakReplies ? "\uD83D\uDD0A  Voice replies · on" : "\uD83D\uDD07  Voice replies · off");
@@ -1515,6 +1625,10 @@ public class MainActivity extends Activity {
         String body = readAll(code < 400 ? c.getInputStream() : c.getErrorStream());
         if (code >= 400) { status("HTTP " + code); return; }
         JSONArray arr = new JSONArray(body);
+        if (arr.length() == 0) {  // the server has no provider keys: say so instead of an empty list
+          status("the server has no models: run `shaman auth login` (or set an API key) where shaman serve runs");
+          return;
+        }
         java.util.ArrayList<String> ids = new java.util.ArrayList<>();
         ids.add("default");
         for (int i = 0; i < arr.length(); i++) ids.add(arr.getJSONObject(i).optString("id"));
